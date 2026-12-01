@@ -91,7 +91,7 @@ public final class PatientProjectionReadInterceptor {
         if (requestDetails != null && !isWrite(requestDetails)
                 && "Patient".equals(requestDetails.getResourceName())) {
             requireReady(requestDetails);
-            return false;
+            return true;
         }
         return true;
     }

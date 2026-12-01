@@ -10,8 +10,31 @@ const decode = value => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>')
 const scripts = Array.from(xml.matchAll(/<script>([\s\S]*?)<\/script>/g), m => decode(m[1]));
 const auth = scripts.find(script => script.includes('return omniLinkJwtAuthenticate();'));
 const response = scripts.find(script => script.includes('function setClientResponse'));
+const hapiImportResponse = scripts.find(script =>
+  script.includes("channelMap.put('hapiStatusCode', statusText)")
+);
 assert.ok(auth);
 assert.ok(response);
+assert.ok(hapiImportResponse);
+
+function hapiResponse(body, status = '200') {
+  const values = new Map([['responseTarget', 'hapi']]);
+  const headers = new Map();
+  const context = vm.createContext({
+    channelMap: {
+      get: key => values.get(key),
+      put: (key, value) => values.set(key, value),
+      remove: key => values.delete(key)
+    },
+    connectorMap: new Map([['responseStatusCode', status]]),
+    responseMap: {put: (key, value) => headers.set(key, value)},
+    response: {getMessage: () => body},
+    logger: {error: () => {}, info: () => {}, warn: () => {}}
+  });
+  vm.runInContext(`(function(){${hapiImportResponse}})()`, context);
+  vm.runInContext(`(function(){${response}})()`, context);
+  return {body: context.msg, status: headers.get('responseStatusCode')};
+}
 
 function authenticate(method, headers, jwtResult, uri = '/v1/cda/convert') {
   let jwtCalls = 0;
@@ -92,6 +115,61 @@ test('preflight response is empty 204 instead of falling through to HAPI', () =>
   vm.runInContext(response, context);
   assert.equal(context.msg, '');
   assert.equal(statuses.get('responseStatusCode'), '204');
+});
+
+test('successful HAPI transaction response is forwarded unchanged', () => {
+  const body = JSON.stringify({
+    resourceType: 'Bundle',
+    type: 'transaction-response',
+    entry: [{response: {status: '200 OK'}}]
+  });
+  assert.deepEqual(hapiResponse(body), {body, status: '200'});
+});
+
+test('HTTP 200 HAPI responses with embedded entry errors fail closed without retry claims', () => {
+  const responses = [
+    {
+      resourceType: 'Bundle',
+      type: 'batch-response',
+      entry: [
+        {response: {status: '201 Created'}},
+        {response: {
+          status: '503 Service Unavailable',
+          outcome: {
+            resourceType: 'OperationOutcome',
+            issue: [{severity: 'error', code: 'exception'}]
+          }
+        }}
+      ]
+    },
+    {
+      resourceType: 'Bundle',
+      type: 'transaction-response',
+      entry: [{response: {
+        status: '200 OK',
+        outcome: {
+          resourceType: 'OperationOutcome',
+          issue: [{severity: 'fatal', code: 'exception'}]
+        }
+      }}]
+    },
+    {
+      resourceType: 'Bundle',
+      type: 'batch-response',
+      entry: [{resource: {
+        resourceType: 'OperationOutcome',
+        issue: [{severity: 'error', code: 'exception'}]
+      }, response: {status: '200 OK'}}]
+    },
+    {resourceType: 'OperationOutcome', issue: [{severity: 'error', code: 'exception'}]}
+  ];
+  for (const payload of responses) {
+    const result = hapiResponse(JSON.stringify(payload));
+    assert.equal(result.status, '502');
+    assert.equal(JSON.parse(result.body).resourceType, 'OperationOutcome');
+    assert.match(JSON.parse(result.body).issue[0].diagnostics, /Do not retry automatically/);
+    assert.match(JSON.parse(result.body).issue[0].diagnostics, /commit status is unknown/);
+  }
 });
 
 test('listener response headers allow only exact workbench origin and expected headers', () => {

@@ -17,14 +17,17 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.Bundle;
-import org.hl7.fhir.r4.model.Patient;
 import org.junit.jupiter.api.Test;
 
 class PatientProjectionReaderV003IT {
     private static final FhirContext FHIR = FhirContext.forR4Cached();
+    private static final int EXPORT_PROBE_LOCK_CLASS_ID = 1330462281;
+    private static final int EXPORT_PROBE_LOCK_OBJECT_ID = 1162753099;
 
     @Test
     void readyPatientReadsCountHistoryAndFollowupPagesRemainAvailable() throws Exception {
@@ -57,6 +60,17 @@ class PatientProjectionReaderV003IT {
                 .map(Bundle.BundleLinkComponent::getUrl)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Expected a second Patient search page"));
+        var repeatedSearch = get(base() + "/Patient?_count=1&_sort=_id");
+        assertEquals(200, repeatedSearch.statusCode(), repeatedSearch.body());
+        Bundle repeatedBundle = FHIR.newJsonParser().parseResource(Bundle.class, repeatedSearch.body());
+        String repeatedNext = repeatedBundle.getLink().stream()
+                .filter(link -> "next".equals(link.getRelation()))
+                .map(Bundle.BundleLinkComponent::getUrl)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected a cached second Patient search page"));
+        assertEquals(firstBundle.getEntryFirstRep().getResource().getIdElement().getIdPart(),
+                repeatedBundle.getEntryFirstRep().getResource().getIdElement().getIdPart());
+        assertEquals(next, repeatedNext, "An unchanged Patient search should reuse its cached search");
         var secondPage = get(next);
         assertEquals(200, secondPage.statusCode(), secondPage.body());
         Bundle secondBundle = FHIR.newJsonParser().parseResource(Bundle.class, secondPage.body());
@@ -230,6 +244,167 @@ class PatientProjectionReaderV003IT {
         var download = get(URI.create(base() + "/").resolve(binaryUrl).toString());
         assertEquals(200, download.statusCode(), download.body());
         assertFalse(download.body().isBlank(), "Bulk export Binary content must not be empty");
+
+        var firstPage = get(base() + "/Patient?_count=1&_sort=_id");
+        assertEquals(200, firstPage.statusCode(), firstPage.body());
+        Bundle firstPageBundle = FHIR.newJsonParser().parseResource(Bundle.class, firstPage.body());
+        String nextPageUrl = firstPageBundle.getLink().stream()
+                .filter(link -> "next".equals(link.getRelation()))
+                .map(Bundle.BundleLinkComponent::getUrl)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected a second Patient search page"));
+
+        long previousGeneration = projectionGeneration();
+        captureSyntheticPatientUpdate();
+        drainProjection();
+        assertTrue(projectionGeneration() > previousGeneration, "The synthetic capture must publish a new generation");
+
+        assertEquals(410, get(pollUrl).statusCode(), "Polling must reject an export from an older generation");
+        assertEquals(410, get(URI.create(base() + "/").resolve(binaryUrl).toString()).statusCode(),
+                "Binary downloads must reject an export from an older generation");
+        assertEquals(410, get(nextPageUrl).statusCode(),
+                "Follow-up pages must reject a search invalidated by a new projection generation");
+    }
+
+    @Test
+    void activeBulkExportCannotPublishDataAcrossAProjectionGenerationChange() throws Exception {
+        long previousGeneration = projectionGeneration();
+        String pollUrl;
+        try (Connection barrier = open()) {
+            try (var statement = barrier.createStatement();
+                    var lock = statement.executeQuery("SELECT pg_advisory_lock("
+                            + EXPORT_PROBE_LOCK_CLASS_ID + ", " + EXPORT_PROBE_LOCK_OBJECT_ID + ")")) {
+                assertTrue(lock.next());
+            }
+
+            var kickoff = client().send(
+                    HttpRequest.newBuilder(URI.create(base() + "/Patient/$export?_type=Patient"))
+                            .timeout(Duration.ofSeconds(30))
+                            .header("Accept", "application/fhir+json")
+                            .header("Prefer", "respond-async")
+                            .header("X-Omni-Test-Hold-Export-Generation", "true")
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(202, kickoff.statusCode(), kickoff.body());
+            String location = kickoff.headers().firstValue("Content-Location")
+                    .or(() -> kickoff.headers().firstValue("Location"))
+                    .orElseThrow(() -> new AssertionError("Bulk export response omitted its polling URL"));
+            pollUrl = URI.create(base() + "/").resolve(location).toString();
+            awaitExportGenerationProbe();
+
+            CompletableFuture<Void> update = captureSyntheticPatientUpdateAsync();
+            try {
+                update.get(3, TimeUnit.SECONDS);
+            } catch (TimeoutException blockedByExport) {
+                assertTrue(awaitProjectionWriterWait(), "Concurrent Patient write was neither completed nor blocked");
+            } finally {
+                try (var statement = barrier.createStatement();
+                        var unlocked = statement.executeQuery("SELECT pg_advisory_unlock("
+                                + EXPORT_PROBE_LOCK_CLASS_ID + ", " + EXPORT_PROBE_LOCK_OBJECT_ID + ")")) {
+                    assertTrue(unlocked.next() && unlocked.getBoolean(1),
+                            "Could not release the synthetic export barrier");
+                }
+            }
+            update.get(30, TimeUnit.SECONDS);
+        }
+
+        drainProjection();
+        assertTrue(projectionGeneration() > previousGeneration, "The active export race must publish a new generation");
+        assertEquals(410, get(pollUrl).statusCode(),
+                "A running export from an earlier generation must not be published after projection");
+    }
+
+    private static long projectionGeneration() throws Exception {
+        try (Connection db = open()) {
+            return Long.parseLong(scalar(db, "SELECT generation FROM omni_projection_reader_generation"));
+        }
+    }
+
+    private static void captureSyntheticPatientUpdate() throws Exception {
+        try (Connection db = open()) {
+            execute(db, syntheticPatientUpdateSql());
+        }
+    }
+
+    private static CompletableFuture<Void> captureSyntheticPatientUpdateAsync() {
+        return CompletableFuture.runAsync(() -> {
+            try (Connection db = open()) {
+                execute(db, "SET lock_timeout='30s'; SET statement_timeout='30s'");
+                execute(db, syntheticPatientUpdateSql());
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Could not capture the synthetic Patient update", failure);
+            }
+        });
+    }
+
+    private static String syntheticPatientUpdateSql() {
+        return """
+                UPDATE hfj_resource SET res_ver=res_ver
+                WHERE res_id=(SELECT min(res_id) FROM hfj_resource
+                    WHERE res_type='Patient' AND res_deleted_at IS NULL)
+                """;
+    }
+
+    private static void awaitExportGenerationProbe() throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (System.nanoTime() < deadline) {
+            try (Connection db = open()) {
+                if ("true".equals(scalar(db, """
+                        SELECT EXISTS (
+                            SELECT FROM pg_stat_activity
+                            WHERE application_name = 'omni-export-generation-probe'
+                                AND wait_event_type = 'Lock'
+                                AND query LIKE '%pg_advisory_xact_lock%'
+                        )
+                        """))) {
+                    return;
+                }
+            }
+            Thread.sleep(25);
+        }
+        fail("Bulk export did not pause at the generation-probe barrier");
+    }
+
+    private static boolean awaitProjectionWriterWait() throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (System.nanoTime() < deadline) {
+            try (Connection db = open()) {
+                if ("true".equals(scalar(db, """
+                        SELECT EXISTS (
+                            SELECT FROM pg_locks
+                            WHERE locktype = 'advisory'
+                                AND classid = 1330462281 AND objid = 1296323889
+                                AND objsubid = 2 AND NOT granted
+                        )
+                        """))) {
+                    return true;
+                }
+            }
+            Thread.sleep(25);
+        }
+        return false;
+    }
+
+    private static void drainProjection() throws Exception {
+        String control = base().replaceFirst("/fhir/?$", "") + "/__omni-projector-test";
+        long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
+        while (System.nanoTime() < deadline) {
+            var claim = postJson(control + "/claim?worker=" + UUID.randomUUID(), null);
+            if (claim.statusCode() == 204) {
+                try (Connection db = open()) {
+                    if ("READY".equals(scalar(db, "SELECT omni_patient_projection_read_status()"))) {
+                        return;
+                    }
+                }
+                Thread.sleep(100);
+                continue;
+            }
+            assertEquals(200, claim.statusCode(), claim.body());
+            var applied = postJson(control + "/apply", claim.body());
+            assertEquals(200, applied.statusCode(), applied.body());
+        }
+        fail("Patient projection did not return to READY after the synthetic source update");
     }
 
     private static String batch2Report(String jobId) throws Exception {
@@ -292,6 +467,17 @@ class PatientProjectionReaderV003IT {
                         .header("Content-Type", "application/fhir+json")
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> postJson(String url, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(45))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json");
+        return client().send(body == null
+                        ? request.POST(HttpRequest.BodyPublishers.noBody()).build()
+                        : request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 

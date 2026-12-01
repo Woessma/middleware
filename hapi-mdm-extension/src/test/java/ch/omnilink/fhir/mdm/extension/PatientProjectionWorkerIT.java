@@ -62,12 +62,25 @@ class PatientProjectionWorkerIT {
             awaitGolden(goldenPid, value);
             awaitSql(db, "SELECT count(*)=0 FROM omni_projection_job WHERE state<>'acknowledged'", 90000);
             assertEquals("READY", scalar(db, "SELECT omni_patient_projection_read_status()"));
+            awaitWorkerPhase("IDLE", 10000);
             var state = send(control + "/worker", "GET", null);
             assertEquals(200, state.statusCode(), state.body());
             assertTrue(json.readTree(state.body()).hasNonNull("lastCompletionObservedAt"));
             String version = read(goldenPid).getIdElement().getVersionIdPart();
             Thread.sleep(2200);
             assertEquals(version, read(goldenPid).getIdElement().getVersionIdPart(), "Idle polling must not rewrite Goldens");
+
+            String resumedValue = "resumed-" + value;
+            source = read(sourcePid);
+            source.getIdentifier().stream().filter(i -> SYSTEM.equals(i.getSystem()))
+                    .findFirst().orElseThrow().setValue(resumedValue);
+            written = send(base + "/Patient/" + id, "PUT", encode(source));
+            assertEquals(200, written.statusCode(), written.body());
+            awaitGolden(goldenPid, resumedValue);
+            awaitSql(db, "SELECT count(*)=0 FROM omni_projection_job WHERE state<>'acknowledged'", 90000);
+            assertEquals("READY", scalar(db, "SELECT omni_patient_projection_read_status()"));
+            awaitWorkerPhase("IDLE", 10000);
+            value = resumedValue;
 
             execute(db, """
                     CREATE FUNCTION omni_test_worker_failure() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -110,6 +123,21 @@ class PatientProjectionWorkerIT {
             } finally {
                 execute(db, "DROP TRIGGER omni_test_worker_failure ON omni_projection_receipt; DROP FUNCTION omni_test_worker_failure()");
             }
+            String exhaustedEvent = scalar(db, "SELECT event_id FROM omni_projection_job WHERE state='exhausted'");
+            execute(db, """
+                    INSERT INTO omni_projection_retry_wait(event_id, previous_fence, first_seen_at)
+                    SELECT event_id,fence,clock_timestamp()-interval '61 seconds'
+                    FROM omni_projection_job WHERE event_id=%s
+                    ON CONFLICT DO NOTHING
+                    """.formatted(exhaustedEvent));
+            awaitSql(db, "SELECT state='acknowledged' FROM omni_projection_job WHERE event_id=" + exhaustedEvent, 90000);
+            awaitGolden(goldenPid, "failed-" + value);
+            awaitSql(db, "SELECT count(*)=0 FROM omni_projection_job WHERE state<>'acknowledged'", 90000);
+            assertEquals("READY", scalar(db, "SELECT omni_patient_projection_read_status()"));
+            awaitWorkerPhase("IDLE", 10000);
+            assertEquals("1", scalar(db,
+                    "SELECT count(*) FROM omni_projection_retry_audit WHERE event_id=" + exhaustedEvent));
+            assertEquals("6", scalar(db, "SELECT fence FROM omni_projection_job WHERE event_id=" + exhaustedEvent));
         }
     }
 
@@ -117,6 +145,19 @@ class PatientProjectionWorkerIT {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!contains(read(pid), value)) {
             assertTrue(System.nanoTime() < end, "Scheduler did not project the actual source identifier");
+            Thread.sleep(100);
+        }
+    }
+
+    private void awaitWorkerPhase(String phase, long timeoutMillis) throws Exception {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (true) {
+            var state = send(control + "/worker", "GET", null);
+            assertEquals(200, state.statusCode(), state.body());
+            if (phase.equals(json.readTree(state.body()).path("phase").asText())) {
+                return;
+            }
+            assertTrue(System.nanoTime() < end, "Worker did not reach phase " + phase);
             Thread.sleep(100);
         }
     }

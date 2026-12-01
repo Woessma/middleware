@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="cache-control" content="no-store">
+  <title>FHIR-Identifier-Systeme zuordnen</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172033;
+      background: #f3f5f8;
+    }
+    body { max-width: 1000px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    h1, h2 { line-height: 1.2; }
+    .card, .system-card {
+      background: white;
+      border: 1px solid #d6dce5;
+      border-radius: 0.6rem;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+    .system-card { display: grid; gap: 0.8rem; }
+    .system-uri {
+      display: block;
+      overflow-wrap: anywhere;
+      padding: 0.65rem;
+      background: #f3f5f8;
+      border-radius: 0.35rem;
+    }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.8rem; }
+    label { display: grid; gap: 0.35rem; font-weight: 600; }
+    input, select, textarea, button { font: inherit; }
+    input[type="text"], select, textarea {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #aeb8c7;
+      border-radius: 0.35rem;
+      padding: 0.55rem;
+    }
+    input[type="checkbox"] { width: 1.1rem; height: 1.1rem; }
+    button {
+      border: 0;
+      border-radius: 0.35rem;
+      padding: 0.6rem 0.9rem;
+      color: white;
+      background: #174ea6;
+      cursor: pointer;
+      margin: 0.3rem 0.3rem 0.3rem 0;
+    }
+    button.secondary { color: #172033; background: #e2e7ef; }
+    button:disabled, input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 3px solid #6ea8fe;
+      outline-offset: 2px;
+    }
+    .muted { color: #4c596b; }
+    .status { min-height: 1.5rem; }
+    .error { color: #a32020; }
+    .auth-status[data-error="true"] { color: #a32020; }
+    .auth-row, .new-system-row { display: flex; align-items: end; gap: 0.6rem; flex-wrap: wrap; }
+    .auth-row { align-items: center; margin: 1rem 0; }
+    .auth-status { font-weight: 600; }
+    textarea { min-height: 8rem; font-family: ui-monospace, monospace; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FHIR-Identifier-Systeme zuordnen</h1>
+    <p class="muted">Lade ein Aggregat-Inventar, ordne die System-URIs ein und exportiere bestätigte Zuordnungen für <code>app/terminology/oid.py</code>.</p>
+    <p class="muted"><strong>Datenschutz:</strong> Das Inventar wird nur im Browser verarbeitet und nicht an die Middleware gesendet. Nur die Anmeldung kommuniziert mit Keycloak; Zuordnungen bleiben lokal im Browser.</p>
+    <input id="keycloakClientId" type="hidden" value="app-omnilink-cardtest">
+    <div class="auth-row">
+      <button id="keycloakLoginBtn" type="button">Mit Keycloak anmelden</button>
+      <button id="keycloakLogoutBtn" class="secondary" type="button">Abmelden</button>
+      <span id="keycloakStatus" class="auth-status" role="status">Kein Keycloak-Token aktiv.</span>
+    </div>
+    <p id="auth-required" class="muted">Bitte mit Keycloak anmelden, um Zuordnungen zu bearbeiten.</p>
+  </header>
+
+  <section class="card" aria-labelledby="inventory-heading">
+    <h2 id="inventory-heading">Inventar laden</h2>
+    <label for="inventory-file">JSON-Inventar auswählen</label>
+    <input id="inventory-file" type="file" accept=".json,application/json" disabled>
+    <p id="inventory-status" class="status" role="status">Erwartet wird ein JSON-Objekt mit einem <code>systems</code>-Array aus <code>system</code>, <code>identifier_count</code>, <code>patient_count</code> und optional <code>name</code>.</p>
+    <div id="new-system-row" class="new-system-row" hidden>
+      <label for="new-system-uri">Neuen Eintrag erstellen (system URI)
+        <input id="new-system-uri" type="text" autocomplete="off" disabled>
+      </label>
+      <button id="create-system" type="button" disabled>Eintrag erstellen</button>
+    </div>
+    <button id="clear-assignments" class="secondary" type="button" hidden disabled>Zuordnungen dieses Browsers löschen</button>
+  </section>
+
+  <section id="systems" aria-label="System-Zuordnungen"></section>
+
+  <section id="exports" class="card" aria-labelledby="export-heading" hidden>
+    <h2 id="export-heading">Export</h2>
+    <p id="assignment-summary" class="muted"></p>
+    <label for="python-output">Python-Snippet für bestätigte Zuordnungen</label>
+    <textarea id="python-output" readonly spellcheck="false"></textarea>
+    <button id="copy-python" type="button" disabled>Python-Snippet kopieren</button>
+    <button id="download-json" class="secondary" type="button" disabled>Zuordnungen als JSON herunterladen</button>
+    <p id="export-status" class="status" role="status"></p>
+  </section>
+
+  <script src="/keycloak-auth.js"></script>
+  <script>
+    const STORAGE_KEY = "oid-assignment-v1";
+    const classifications = [
+      ["source", "Quellsystem"],
+      ["technical", "Technische / lokale Kennung"],
+      ["destination", "Zielsystem-Kennung"],
+      ["terminology", "Terminologie-System"],
+      ["other", "Sonstiges"],
+      ["unknown", "Noch ungeklärt"]
+    ];
+    let systems = [];
+    let assignments = [];
+    let isAuthenticated = false;
+
+    const inventoryFile = document.getElementById("inventory-file");
+    const inventoryStatus = document.getElementById("inventory-status");
+    const systemsElement = document.getElementById("systems");
+    const exportsElement = document.getElementById("exports");
+    const pythonOutput = document.getElementById("python-output");
+    const exportStatus = document.getElementById("export-status");
+    const newSystemInput = document.getElementById("new-system-uri");
+    const createSystemButton = document.getElementById("create-system");
+
+    function validateInventory(value) {
+      if (!value || !Array.isArray(value.systems)) {
+        throw new Error("Das JSON muss ein systems-Array enthalten.");
+      }
+      const seen = new Set();
+      return value.systems.map((group, index) => {
+        if (!group || typeof group.system !== "string" || !group.system.trim()) {
+          throw new Error(`Eintrag ${index + 1} enthält kein gültiges system.`);
+        }
+        if (seen.has(group.system)) {
+          throw new Error("Das Inventar enthält doppelte System-URIs.");
+        }
+        if (!Number.isInteger(group.identifier_count) || group.identifier_count < 0 ||
+            !Number.isInteger(group.patient_count) || group.patient_count < 0) {
+          throw new Error(`Eintrag ${index + 1} enthält ungültige Aggregatzahlen.`);
+        }
+        if (group.name !== undefined && typeof group.name !== "string") {
+          throw new Error(`Eintrag ${index + 1} enthält eine ungültige Bezeichnung.`);
+        }
+        seen.add(group.system);
+        return {
+          system: group.system,
+          name: group.name || "",
+          identifier_count: group.identifier_count,
+          patient_count: group.patient_count,
+          custom: group.custom === true
+        };
+      });
+    }
+
+    function loadAssignments() {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored === null) {
+        return systems.map(group => ({
+          system: group.system,
+          name: group.name,
+          classification: "unknown",
+          confirmed: false,
+          notes: ""
+        }));
+      }
+      const saved = JSON.parse(stored);
+      if (!Array.isArray(saved)) {
+        throw new Error("Gespeicherte Browser-Zuordnungen sind ungültig. Bitte Zuordnungen löschen.");
+      }
+      saved.forEach(item => {
+        if (item && item.custom === true && typeof item.system === "string" &&
+            item.system.trim() && !systems.some(group => group.system === item.system)) {
+          systems.push({
+            system: item.system,
+            name: typeof item.name === "string" ? item.name : "",
+            identifier_count: 0,
+            patient_count: 0,
+            custom: true
+          });
+        }
+      });
+      return systems.map(group => {
+        const existing = saved.find(item => item && item.system === group.system);
+        return {
+          system: group.system,
+          custom: group.custom === true || Boolean(existing && existing.custom),
+          name: existing && typeof existing.name === "string" && existing.name.trim()
+            ? existing.name : group.name,
+          classification: classifications.some(([value]) => existing && existing.classification === value)
+            ? existing.classification : "unknown",
+          confirmed: Boolean(existing && existing.confirmed),
+          notes: existing && typeof existing.notes === "string" ? existing.notes : ""
+        };
+      });
+    }
+
+    function saveAssignments() {
+      updateExport();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(assignments));
+      } catch (error) {
+        exportStatus.textContent = `Browser-Speicherung nicht verfügbar: ${error.message}. Der Export ist weiterhin für diese Sitzung verfügbar.`;
+        exportStatus.classList.add("error");
+      }
+    }
+
+    function addField(container, labelText, control) {
+      const label = document.createElement("label");
+      label.append(labelText, control);
+      container.append(label);
+    }
+
+    function renderSystems() {
+      systemsElement.replaceChildren();
+      systems.forEach((group, index) => {
+        const assignment = assignments[index];
+        const card = document.createElement("article");
+        card.className = "system-card";
+
+        const heading = document.createElement("h2");
+        heading.textContent = `System ${index + 1}${group.custom ? " (manuell ergänzt)" : ""}`;
+        card.append(heading);
+
+        const uri = document.createElement("code");
+        uri.className = "system-uri";
+        uri.textContent = group.system;
+        card.append(uri);
+
+        const counts = document.createElement("p");
+        counts.className = "muted";
+        counts.textContent = `${group.identifier_count} Identifier-Zeilen bei ${group.patient_count} Patients`;
+        card.append(counts);
+
+        const fields = document.createElement("div");
+        fields.className = "fields";
+
+        const name = document.createElement("input");
+        name.type = "text";
+        name.value = assignment.name;
+        name.autocomplete = "off";
+        name.disabled = !isAuthenticated;
+        addField(fields, "Bezeichnung", name);
+        name.addEventListener("input", () => {
+          assignment.name = name.value;
+          saveAssignments();
+        });
+
+        const category = document.createElement("select");
+        classifications.forEach(([value, label]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          category.append(option);
+        });
+        category.value = assignment.classification;
+        category.disabled = !isAuthenticated;
+        addField(fields, "Einordnung", category);
+        category.addEventListener("change", () => {
+          assignment.classification = category.value;
+          saveAssignments();
+        });
+
+        const notes = document.createElement("input");
+        notes.type = "text";
+        notes.value = assignment.notes;
+        notes.autocomplete = "off";
+        notes.disabled = !isAuthenticated;
+        addField(fields, "Notiz (optional)", notes);
+        notes.addEventListener("input", () => {
+          assignment.notes = notes.value;
+          saveAssignments();
+        });
+
+        const confirmLabel = document.createElement("label");
+        const confirm = document.createElement("input");
+        confirm.type = "checkbox";
+        confirm.checked = assignment.confirmed;
+        confirm.disabled = !isAuthenticated;
+        confirm.addEventListener("change", () => {
+          assignment.confirmed = confirm.checked;
+          saveAssignments();
+        });
+        confirmLabel.append(confirm, " Zuordnung fachlich bestätigt");
+        fields.append(confirmLabel);
+        card.append(fields);
+        if (group.custom) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "secondary";
+          remove.textContent = "Manuellen Eintrag entfernen";
+          remove.disabled = !isAuthenticated;
+          remove.addEventListener("click", () => {
+            if (!isAuthenticated) return;
+            systems.splice(index, 1);
+            assignments.splice(index, 1);
+            saveAssignments();
+            renderSystems();
+          });
+          card.append(remove);
+        }
+        systemsElement.append(card);
+      });
+      document.getElementById("clear-assignments").hidden = systems.length === 0;
+      document.getElementById("new-system-row").hidden = false;
+      exportsElement.hidden = false;
+      updateExport();
+    }
+
+    function updateExport() {
+      const confirmed = assignments.filter(item => item.confirmed);
+      const ready = confirmed.filter(item =>
+        item.name.trim() && item.classification !== "unknown"
+      );
+      const incomplete = confirmed.length - ready.length;
+      const lines = ready.map(item =>
+        `    ${JSON.stringify(item.system)}: ${JSON.stringify(item.name.trim())},`
+      );
+      pythonOutput.value = ready.length
+        ? `IDENTIFIER_SYSTEM_TO_NAME.update({\n${lines.join("\n")}\n})`
+        : "# Keine bestätigte Zuordnung vorhanden.";
+      document.getElementById("assignment-summary").textContent =
+        `${ready.length} bestätigte Zuordnung(en) exportbereit; ${incomplete} bestätigte Zuordnung(en) ohne vollständige Einordnung.`;
+      if (incomplete) {
+        exportStatus.textContent = "Für den Python-Export werden bestätigte Einträge ohne Bezeichnung oder Einordnung ausgelassen.";
+        exportStatus.classList.add("error");
+      } else {
+        exportStatus.textContent = "";
+        exportStatus.classList.remove("error");
+      }
+    }
+
+    inventoryFile.addEventListener("change", async () => {
+      if (!isAuthenticated) return;
+      const file = inventoryFile.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        systems = validateInventory(parsed);
+        assignments = loadAssignments();
+        inventoryStatus.textContent = `${systems.length} Systemgruppe(n) geladen.`;
+        inventoryStatus.classList.remove("error");
+        renderSystems();
+      } catch (error) {
+        systems = [];
+        assignments = [];
+        systemsElement.replaceChildren();
+        exportsElement.hidden = true;
+        inventoryStatus.textContent = `Inventar konnte nicht geladen werden: ${error.message}`;
+        inventoryStatus.classList.add("error");
+      }
+    });
+
+    createSystemButton.addEventListener("click", () => {
+      if (!isAuthenticated) return;
+      const system = newSystemInput.value.trim();
+      if (!/^[A-Za-z][A-Za-z0-9+.-]*:\S+$/.test(system)) {
+        inventoryStatus.textContent = "Bitte eine vollständige system-URI mit Schema eingeben.";
+        inventoryStatus.classList.add("error");
+        return;
+      }
+      if (systems.some(group => group.system === system)) {
+        inventoryStatus.textContent = "Diese system-URI ist bereits vorhanden.";
+        inventoryStatus.classList.add("error");
+        return;
+      }
+      systems.push({system, name: "", identifier_count: 0, patient_count: 0, custom: true});
+      assignments.push({
+        system,
+        custom: true,
+        name: "",
+        classification: "unknown",
+        confirmed: false,
+        notes: ""
+      });
+      newSystemInput.value = "";
+      inventoryStatus.textContent = "Eintrag erstellt. Ergänze Bezeichnung und Einordnung.";
+      inventoryStatus.classList.remove("error");
+      saveAssignments();
+      renderSystems();
+    });
+
+    document.getElementById("clear-assignments").addEventListener("click", () => {
+      if (!isAuthenticated) return;
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        systems = systems.filter(group => !group.custom);
+        assignments = systems.map(group => ({
+          system: group.system,
+          custom: false,
+          name: group.name,
+          classification: "unknown",
+          confirmed: false,
+          notes: ""
+        }));
+        inventoryStatus.textContent = "Browser-Zuordnungen gelöscht.";
+        renderSystems();
+      } catch (error) {
+        inventoryStatus.textContent = `Browser-Zuordnungen konnten nicht gelöscht werden: ${error.message}`;
+        inventoryStatus.classList.add("error");
+      }
+    });
+
+    document.getElementById("copy-python").addEventListener("click", async () => {
+      if (!isAuthenticated) return;
+      try {
+        await navigator.clipboard.writeText(pythonOutput.value);
+        exportStatus.textContent = "Python-Snippet in die Zwischenablage kopiert.";
+        exportStatus.classList.remove("error");
+      } catch (error) {
+        exportStatus.textContent = `Kopieren nicht möglich: ${error.message}`;
+        exportStatus.classList.add("error");
+      }
+    });
+
+    document.getElementById("download-json").addEventListener("click", () => {
+      if (!isAuthenticated) return;
+      const payload = {
+        generated_at: new Date().toISOString(),
+        systems: systems.map((group, index) => ({
+          ...group,
+          ...assignments[index]
+        }))
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], {
+        type: "application/json"
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "oid-system-assignments.json";
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function refreshAuthState() {
+      const headers = typeof window.keycloakAuthHeaders === "function"
+        ? window.keycloakAuthHeaders()
+        : {};
+      isAuthenticated = Boolean(headers.Authorization);
+      inventoryFile.disabled = !isAuthenticated;
+      newSystemInput.disabled = !isAuthenticated;
+      createSystemButton.disabled = !isAuthenticated;
+      document.getElementById("clear-assignments").disabled = !isAuthenticated;
+      document.getElementById("copy-python").disabled = !isAuthenticated;
+      document.getElementById("download-json").disabled = !isAuthenticated;
+      document.getElementById("auth-required").hidden = isAuthenticated;
+      systemsElement.querySelectorAll("input, select, button").forEach(control => {
+        control.disabled = !isAuthenticated;
+      });
+    }
+
+    document.getElementById("keycloakLogoutBtn").addEventListener("click", () => {
+      setTimeout(refreshAuthState, 0);
+    });
+    refreshAuthState();
+    setInterval(refreshAuthState, 500);
+  </script>
+</body>
+</html>

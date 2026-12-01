@@ -172,6 +172,83 @@ class MedicationImportValidationTests(unittest.TestCase):
             "Procedure/existing-procedure",
         )
 
+    def test_cda_prepare_resolves_internal_references_after_existing_resource_matching(self):
+        patient_url = "urn:uuid:00000000-0000-4000-8000-000000000001"
+        procedure_url = "urn:uuid:00000000-0000-4000-8000-000000000002"
+        observation_url = "urn:uuid:00000000-0000-4000-8000-000000000003"
+        bundle = {"resourceType": "Bundle", "type": "transaction", "entry": [
+            {"fullUrl": patient_url, "resource": {"resourceType": "Patient", "id": "p1"},
+             "request": {"method": "PUT", "url": "Patient/p1"}},
+            {"fullUrl": procedure_url, "resource": {"resourceType": "Procedure", "id": "old",
+              "subject": {"reference": "Patient/p1"}},
+             "request": {"method": "PUT", "url": "Procedure/old"}},
+            {"fullUrl": observation_url, "resource": {"resourceType": "Observation", "id": "o1",
+              "subject": {"reference": "Patient/p1"},
+              "partOf": [{"reference": "Procedure/old"}],
+              "performer": [{"reference": "Practitioner/existing"}, {"reference": "#contained"},
+                            {"reference": "https://example.test/fhir/Practitioner/p1"}]},
+             "request": {"method": "PUT", "url": "Observation/o1"}},
+        ]}
+
+        def find_existing(resource, **kwargs):
+            if resource["resourceType"] == "Procedure":
+                resource["id"] = "existing"
+            return {"request": {
+                "method": "PUT",
+                "url": f"{resource['resourceType']}/{resource['id']}",
+            }}
+
+        with (
+            TestClient(app) as client,
+            patch("main.cda_to_fhir_bundle", return_value=bundle),
+            patch("main._validate_bundle", side_effect=lambda value: value),
+            patch("main.build_bundle_entry", side_effect=find_existing),
+            patch("main.validate_medication_import", side_effect=lambda value: value) as validate,
+        ):
+            response = client.post(
+                "/cda/prepare", content=b"<ClinicalDocument/>",
+                headers={"Authorization": "Bearer synthetic", "Content-Type": "application/xml"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        procedure = result["entry"][1]
+        observation = result["entry"][2]
+        self.assertEqual(procedure["request"]["url"], "Procedure/existing")
+        self.assertEqual(procedure["resource"]["subject"]["reference"], patient_url)
+        self.assertEqual(observation["resource"]["subject"]["reference"], patient_url)
+        self.assertEqual(observation["resource"]["partOf"][0]["reference"], procedure_url)
+        self.assertEqual(observation["resource"]["performer"], [
+            {"reference": "Practitioner/existing"}, {"reference": "#contained"},
+            {"reference": "https://example.test/fhir/Practitioner/p1"},
+        ])
+        self.assertEqual(validate.call_args.args[0], result)
+
+    def test_cda_prepare_rejects_ambiguous_bundle_reference_targets(self):
+        bundle = {"resourceType": "Bundle", "type": "transaction", "entry": [
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-000000000001",
+             "resource": {"resourceType": "Patient", "id": "p1"}},
+            {"fullUrl": "urn:uuid:00000000-0000-4000-8000-000000000002",
+             "resource": {"resourceType": "Patient", "id": "p1"}},
+        ]}
+        for duplicate_url in (bundle["entry"][0]["fullUrl"], bundle["entry"][1]["fullUrl"]):
+            variant = copy.deepcopy(bundle)
+            variant["entry"][1]["fullUrl"] = duplicate_url
+            with (
+                self.subTest(duplicate_url=duplicate_url),
+                TestClient(app) as client,
+                patch("main.cda_to_fhir_bundle", return_value=variant),
+                patch("main._validate_bundle", side_effect=lambda value: value),
+                patch("main._resolve_existing_bundle_resources"),
+                patch("main.validate_medication_import") as validate,
+            ):
+                response = client.post(
+                    "/cda/prepare", content=b"<ClinicalDocument/>",
+                    headers={"Authorization": "Bearer synthetic", "Content-Type": "application/xml"},
+                )
+                self.assertEqual(response.status_code, 409)
+                validate.assert_not_called()
+
     def test_cda_prepare_reports_ambiguous_resource_identifier_as_conflict(self):
         client = TestClient(app)
         conflict = FhirResourceMatchConflictError(

@@ -16,6 +16,7 @@ from fhir.bundle import build_bundle_entry
 from fhir.narrative import ensure_resource_narrative
 from services.refdata_service import lookup_gln
 from terminology.emediplan_medication_map import resolve_medication_identity
+from terminology.oid import OID_TO_FHIR_SYSTEM
 
 
 EMEDIPLAN_PREFIX = "CHMED16A"
@@ -1459,6 +1460,8 @@ def _extract_medication_graph(bundle):
             resource_id = resource.get("id")
             if resource_id:
                 medications[f"Medication/{resource_id}"] = resource
+            if entry.get("fullUrl"):
+                medications[entry["fullUrl"]] = resource
 
         if resource_type == "MedicationStatement":
             statements.append(resource)
@@ -1475,6 +1478,8 @@ def _extract_practitioners_from_bundle(bundle):
             resource_id = resource.get("id")
             if resource_id:
                 practitioners[f"Practitioner/{resource_id}"] = resource
+            if entry.get("fullUrl"):
+                practitioners[entry["fullUrl"]] = resource
 
     return practitioners
 
@@ -1574,6 +1579,38 @@ def _codes_from_medication(medication, statement):
             "display": fallback_display,
         }
     ]
+
+
+def _cda_code_system(system):
+    if not system:
+        return None
+    known_systems = {value: oid for oid, value in OID_TO_FHIR_SYSTEM.items()}
+    candidate = known_systems.get(system, system)
+    if candidate.startswith("urn:oid:"):
+        candidate = candidate[8:]
+    if not re.fullmatch(r"[0-2](?:\.(?:0|[1-9][0-9]*))+", candidate):
+        return None
+    arcs = candidate.split(".")
+    if arcs[0] != "2" and int(arcs[1]) > 39:
+        return None
+    return candidate
+
+
+def _cda_medication_codes(codings):
+    cda_codes = []
+    source_codes = []
+    for coding in codings:
+        system = coding.get("system")
+        code = coding.get("code")
+        oid = _cda_code_system(system)
+        if code and oid:
+            cda_codes.append({**coding, "system": oid})
+        elif code:
+            display = coding.get("display")
+            source_codes.append(
+                f"{system or 'unbekannt'}: {code}" + (f" ({display})" if display else "")
+            )
+    return cda_codes, source_codes
 
 
 def _medication_text(value):
@@ -1813,26 +1850,19 @@ def _extract_cda_dose_quantity(statement):
 def _extract_cda_route(statement):
     dosage = _primary_dosage(statement)
     route = dosage.get("route") or {}
-
-    coding = (route.get("coding") or [None])[0] or {}
-
-    code = _clean(coding.get("code"))
-    system = _clean(coding.get("system"))
-    display = _clean(coding.get("display")) or _clean(route.get("text"))
-
-    if not (code or display):
-        return None
-
-    attrs = {}
-
-    if code:
-        attrs["code"] = code
-    if system:
-        attrs["codeSystem"] = system
-    if display:
-        attrs["displayName"] = display
-
-    return attrs
+    codings = [
+        {
+            "code": _clean(coding.get("code")),
+            "system": _clean(coding.get("system")),
+            "display": _clean(coding.get("display")),
+        }
+        for coding in route.get("coding") or []
+    ]
+    codes, source_codes = _cda_medication_codes(codings)
+    text = _clean(route.get("text"))
+    if not text:
+        text = next((coding["display"] for coding in codings if not coding["code"] and coding["display"]), None)
+    return codes, source_codes, text
 
 
 def _extract_clinical_note_texts(statement):
@@ -2016,6 +2046,66 @@ def _add_patient_optional_demographics(patient_node, patient):
             ET.SubElement(comm_node, "languageCode", {"code": language_code})
 
 
+def _add_emediplan_context_sections(structured_body, bundle, patient):
+    patient_refs = {
+        entry.get("fullUrl")
+        for entry in bundle.get("entry", [])
+        if entry.get("resource") is patient and entry.get("fullUrl")
+    }
+    if patient.get("id"):
+        patient_refs.add(f"Patient/{patient['id']}")
+
+    measurements = []
+    risks = []
+    for entry in bundle.get("entry", []):
+        resource = entry.get("resource") or {}
+        if (resource.get("subject") or {}).get("reference") not in patient_refs:
+            continue
+        systems = {
+            identifier.get("system")
+            for identifier in resource.get("identifier") or []
+        }
+        code = resource.get("code") or {}
+        if (
+            resource.get("resourceType") == "Observation"
+            and "https://emediplan.ch/fhir/NamingSystem/measurement-observation" in systems
+        ):
+            quantity = resource.get("valueQuantity") or {}
+            label = _clean(code.get("text"))
+            value = quantity.get("value")
+            if not label or value is None:
+                raise ValueError("eMediplan measurement requires a label and quantity")
+            unit = _clean(quantity.get("unit")) or _clean(quantity.get("code"))
+            measurements.append(f"{label}: {value}" + (f" {unit}" if unit else ""))
+        elif (
+            resource.get("resourceType") == "Condition"
+            and "https://emediplan.ch/fhir/NamingSystem/risk-condition" in systems
+        ):
+            text = _clean(code.get("text"))
+            if not text:
+                raise ValueError("eMediplan risk requires a description")
+            risks.append(text)
+
+    for title, items, section_code in (
+        ("eMediplan-Risikoangaben", risks, None),
+        ("Messwerte", measurements, "8716-3"),
+    ):
+        if not items:
+            continue
+        component = ET.SubElement(structured_body, "component")
+        section = ET.SubElement(component, "section")
+        if section_code:
+            ET.SubElement(section, "code", {
+                "code": section_code,
+                "codeSystem": "2.16.840.1.113883.6.1",
+                "displayName": "Vital signs",
+            })
+        ET.SubElement(section, "title").text = title
+        narrative = ET.SubElement(ET.SubElement(section, "text"), "list")
+        for item in items:
+            ET.SubElement(narrative, "item").text = item
+
+
 def fhir_medications_to_epic_cda(bundle):
     if bundle.get("resourceType") != "Bundle":
         raise ValueError("FHIR Bundle expected")
@@ -2099,6 +2189,8 @@ def fhir_medications_to_epic_cda(bundle):
         medication = medications_by_ref.get(med_ref, {})
         med_codes = _codes_from_medication(medication, statement)
         med_code = med_codes[0]
+        cda_codes, source_codes = _cda_medication_codes(med_codes)
+        route_codes, route_source_codes, route_text = _extract_cda_route(statement)
 
         med_id = f"med{index}"
         dosage = (statement.get("dosage") or [{}])[0].get("text")
@@ -2108,6 +2200,15 @@ def fhir_medications_to_epic_cda(bundle):
         # (originalText/text reference), matching how EPIC links entries to the human-readable text.
         item_node = ET.SubElement(list_node, "item", {"ID": med_id})
         item_text = med_code.get("display") or med_code.get("code") or "Unknown medication"
+        details = _medication_detail_parts(medication)
+        if details:
+            item_text += f" | {' | '.join(details)}"
+        if source_codes:
+            item_text += f" | Quellcodes: {'; '.join(source_codes)}"
+        if route_text:
+            item_text += f" | Einnahmeweg: {route_text}"
+        if route_source_codes:
+            item_text += f" | Einnahmeweg-Quellcodes: {'; '.join(route_source_codes)}"
 
         reason_code = (statement.get("reasonCode") or [{}])[0].get("text")
         if reason_code:
@@ -2148,26 +2249,35 @@ def fhir_medications_to_epic_cda(bundle):
             # PROC-EXP-05: Emit quantitative dose as CDA doseQuantity for EPIC reconciliation.
             ET.SubElement(substance, "doseQuantity", dose_quantity)
 
-        route_code = _extract_cda_route(statement)
-        if route_code:
-            ET.SubElement(substance, "routeCode", route_code)
+        if route_codes:
+            route_code = ET.SubElement(substance, "routeCode", {
+                "code": route_codes[0]["code"],
+                "codeSystem": route_codes[0]["system"],
+                **({"displayName": route_codes[0]["display"]} if route_codes[0].get("display") else {}),
+            })
+            for coding in route_codes[1:]:
+                attrs = {"code": coding["code"], "codeSystem": coding["system"]}
+                if coding.get("display"):
+                    attrs["displayName"] = coding["display"]
+                ET.SubElement(route_code, "translation", attrs)
 
         consumable = ET.SubElement(substance, "consumable", {"typeCode": "CSM"})
         manufactured_product = ET.SubElement(consumable, "manufacturedProduct", {"classCode": "MANU"})
         manufactured_material = ET.SubElement(manufactured_product, "manufacturedMaterial")
 
-        code_attrs = {}
-        if med_code.get("code"):
-            code_attrs["code"] = med_code["code"]
-        if med_code.get("system"):
-            code_attrs["codeSystem"] = med_code["system"]
-        if med_code.get("display"):
-            code_attrs["displayName"] = med_code["display"]
-
-        if code_attrs:
+        if cda_codes:
+            primary_code = cda_codes[0]
+            code_attrs = {
+                "code": primary_code["code"],
+                "codeSystem": primary_code["system"],
+            }
+            if primary_code.get("display"):
+                code_attrs["displayName"] = primary_code["display"]
             code_element = ET.SubElement(manufactured_material, "code", code_attrs)
+            original_text = ET.SubElement(code_element, "originalText")
+            ET.SubElement(original_text, "reference", {"value": f"#{med_id}"})
 
-            for extra_code in med_codes[1:]:
+            for extra_code in cda_codes[1:]:
                 translation_attrs = {}
 
                 if extra_code.get("code"):
@@ -2180,26 +2290,13 @@ def fhir_medications_to_epic_cda(bundle):
                 if translation_attrs:
                     ET.SubElement(code_element, "translation", translation_attrs)
         else:
-            # PROC-EXP-09: Match EPIC's own fallback for unresolved medication codes: nullFlavor
-            # under RxNorm, an originalText reference back to the narrative, and a generic
-            # SNOMED CT "Drug or medicament (substance)" translation.
-            code_element = ET.SubElement(
-                manufactured_material,
-                "code",
-                {"nullFlavor": "UNK", "codeSystem": "2.16.840.1.113883.6.88"},
-            )
+            # PROC-EXP-09: Preserve unresolved codes in the referenced narrative.
+            fallback_attrs = {"nullFlavor": "UNK"}
+            if med_code.get("display"):
+                fallback_attrs["displayName"] = med_code["display"]
+            code_element = ET.SubElement(manufactured_material, "code", fallback_attrs)
             original_text = ET.SubElement(code_element, "originalText")
             ET.SubElement(original_text, "reference", {"value": f"#{med_id}"})
-            ET.SubElement(
-                code_element,
-                "translation",
-                {
-                    "code": "410942007",
-                    "codeSystem": "2.16.840.1.113883.6.96",
-                    "codeSystemName": "SNOMED CT",
-                    "displayName": "Drug or medicament (substance)",
-                },
-            )
 
         if med_code.get("display"):
             ET.SubElement(manufactured_material, "name").text = med_code["display"]
@@ -2247,6 +2344,7 @@ def fhir_medications_to_epic_cda(bundle):
             ET.SubElement(act, "statusCode", {"code": "completed"})
             ET.SubElement(act, "text").text = note_text
 
+    _add_emediplan_context_sections(structured_body, bundle, patient)
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     parsed = xml.dom.minidom.parseString(xml_bytes)
     return parsed.toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")

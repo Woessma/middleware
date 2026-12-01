@@ -105,6 +105,9 @@ OID_TO_FHIR_SYSTEM = {
     "2.16.756.5.30.1.127.3.6": CH_EHEALTH_CODESYSTEM_NAREG,
 }
 
+# Human-readable names for Patient.identifier system URIs.
+IDENTIFIER_SYSTEM_TO_NAME = {}
+
 
 def oid_to_fhir_system(oid):
     if not oid:

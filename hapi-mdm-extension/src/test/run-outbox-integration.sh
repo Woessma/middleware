@@ -81,7 +81,10 @@ start_hapi() {
         cached_search_results_millis=60000
     fi
     if [[ "$1" == worker ]]; then
-        extra+=(-e OMNILINK_MDM_PROJECTION_WORKER_ENABLED=true)
+        extra+=(
+            -e OMNILINK_MDM_PROJECTION_WORKER_ENABLED=true
+            -e OMNILINK_MDM_PROJECTION_LAB_AUTO_RETRY_ENABLED=true
+        )
     fi
     docker run -d --name "$hapi" --network "$network" --network-alias outbox-hapi --memory=2300m \
         -e JAVA_TOOL_OPTIONS=-Xmx1400m \
@@ -178,6 +181,30 @@ docker cp "$module/src/main/resources/db/migration/V003__consistent_patient_proj
     "$database:/tmp/readers.sql"
 docker exec "$database" psql -X -v ON_ERROR_STOP=1 -U outbox_test -d mdm_outbox_test -f /tmp/readers.sql
 start_hapi reader
+docker exec "$database" sh -c '
+    worker=00000000-0000-4000-8000-000000000002
+    for i in $(seq 1 300); do
+        status=$(psql -X -At -U outbox_test -d mdm_outbox_test \
+            -c "SELECT omni_patient_projection_read_status()") || exit 1
+        if [ "$status" = "READY" ]; then
+            echo "Reader preflight reached READY"
+            exit 0
+        fi
+        if [ "$status" != "BLOCKED_PROJECTION_PENDING" ]; then
+            echo "Reader preflight blocked: $status" >&2
+            exit 1
+        fi
+        claim=$(wget -q -O - --post-data="" \
+            "http://outbox-hapi:8080/__omni-projector-test/claim?worker=$worker") || exit 1
+        if [ -z "$claim" ]; then
+            sleep 1
+            continue
+        fi
+        wget -q -O /dev/null --header="Content-Type: application/json" \
+            --post-data="$claim" http://outbox-hapi:8080/__omni-projector-test/apply || exit 1
+    done
+    echo "Reader preflight did not reach READY after draining pending projections" >&2
+    exit 1'
 docker run --rm --network "$network" -v "$build:/work" -v "$cache:/root/.m2" -w /work \
     -e MDM_OUTBOX_TEST_URL=jdbc:postgresql://outbox-db:5432/mdm_outbox_test \
     -e MDM_OUTBOX_TEST_FHIR_BASE=http://outbox-hapi:8080/fhir \
@@ -186,6 +213,10 @@ docker run --rm --network "$network" -v "$build:/work" -v "$cache:/root/.m2" -w 
 docker stop "$hapi" >/dev/null
 docker rm -v "$hapi" >/dev/null
 created_hapi=false
+docker cp "$module/src/main/resources/db/migration/V004__exhausted_projection_retry.sql" \
+    "$database:/tmp/retry-recovery.sql"
+docker exec "$database" psql -X -v ON_ERROR_STOP=1 -U outbox_test -d mdm_outbox_test \
+    -f /tmp/retry-recovery.sql
 docker exec "$database" psql -X -v ON_ERROR_STOP=1 -U outbox_test -d mdm_outbox_test -c "
     UPDATE hfj_resource SET res_ver=res_ver
     WHERE res_id=(SELECT min(res_id) FROM hfj_resource WHERE res_type='Patient');

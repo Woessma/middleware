@@ -15,6 +15,7 @@
 | eMediplan FHIR-JSON Import | BridgeLink `/v1/emediplan/import` | Ja |
 | eMediplan PDF/QR Convert | Same-Origin `/emediplan/qr/convert` | Nein |
 | eMediplan PDF/QR Import | Same-Origin `/emediplan/qr/import` -> BridgeLink | Ja |
+| eMediplan QR -> EPIC CDA | Same-Origin `/emediplan/epic-cda` | Nein |
 | EchoSOS-URL Import | BridgeLink `/v1/echosos/resolve` | Ja |
 | Patient `$everything` | FHIR `Patient/{id}/$everything` | Nein |
 | VACD Convert | BridgeLink `/v1/cda/vacd/convert` (Routing eingerichtet, Live-Abnahme offen) | Nein |
@@ -24,6 +25,12 @@
 | Epic Sandbox FHIR-Bundle -> CH-VACD umwandeln und validieren | Same-Origin `/fhir/vacd/convert` | Nein |
 | EPIC-CH VACD: Epic Immunization-Searchset -> CH-VACD umwandeln und validieren | Same-Origin `/fhir/vacd/convert` | Nein |
 | VACD openEHR-Send | Same-Origin `/cda/vacd/send` | Externer Demo-FHIR-Server |
+
+Der Use Case eMediplan QR -> EPIC CDA liefert das CDA als XML-Antwort; es
+erfolgt kein Upload zu EPIC. Messwerte und Risikoangaben werden nur narrativ
+ausgegeben; die Übernahme aller QR-Felder und EPIC-Profilkonformität sind
+nicht nachgewiesen. Die Route prüft selbst keinen Keycloak-Token.
+[Mapping und Grenzen](epic-cda-process-summary.md).
 
 Der VACD-HAPI-Import ist aus der Werkbank entfernt und serverseitig
 deaktiviert (HTTP 410 auch ueber die bisherige Importvorbereitung).

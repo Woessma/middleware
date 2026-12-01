@@ -396,6 +396,24 @@ def _resolve_existing_bundle_resources(bundle, *, match_procedure_patients=False
     return bundle
 
 
+def _rewrite_cda_transaction_references(bundle):
+    reference_map = {}
+    for entry in bundle.get("entry", []):
+        resource = entry.get("resource", {})
+        resource_type = resource.get("resourceType")
+        resource_id = resource.get("id")
+        full_url = entry.get("fullUrl")
+        if not (resource_type and resource_id and full_url):
+            continue
+        reference = f"{resource_type}/{resource_id}"
+        if reference in reference_map:
+            raise FhirResourceMatchConflictError(
+                "Ambiguous bundle resource identity; refusing to rewrite references"
+            )
+        reference_map[reference] = full_url
+    _rewrite_bundle_references(bundle, reference_map)
+
+
 def _reconcile_existing_emediplan_resources(bundle):
     reference_map = {}
     for entry in bundle.get("entry", []):
@@ -582,6 +600,11 @@ def erezept_emediplan_reader():
 @app.get("/fhir-query-client.html", response_class=FileResponse)
 def fhir_query_client():
     return FileResponse(_app_file("fhir-query-client.html"), media_type="text/html")
+
+
+@app.get("/oid-assignment.html", response_class=FileResponse, include_in_schema=False)
+def oid_assignment():
+    return FileResponse(_app_file("oid-assignment.html"), media_type="text/html")
 
 
 @app.get("/fhir-patient-duplicate-test.html", response_class=FileResponse)
@@ -1309,21 +1332,42 @@ async def echosos_poc_notfall_patients(request: Request):
         if response.status_code != 200:
             raise FhirMdmLookupError("FHIR patient search failed")
         bundle = json.loads(response.body)
-        if bundle["resourceType"] != "Bundle":
+        if (
+            not isinstance(bundle, dict)
+            or bundle.get("resourceType") != "Bundle"
+            or bundle.get("type") != "searchset"
+        ):
             raise ValueError("Invalid FHIR patient search bundle")
         entries = bundle.get("entry", [])
         links = bundle.get("link", [])
         if not isinstance(entries, list) or not isinstance(links, list):
             raise ValueError("Invalid FHIR patient search page")
+        total = bundle.get("total")
+        if total is not None and (
+            not isinstance(total, int)
+            or isinstance(total, bool)
+            or total < len(entries)
+        ):
+            raise FhirMdmLookupError("FHIR patient search returned an invalid result count")
         matches = {}
-        for entry in entries[:20]:
-            resource = entry["resource"]
-            if resource["resourceType"] != "Patient":
-                continue
+        for index, entry in enumerate(entries):
+            resource = entry.get("resource") if isinstance(entry, dict) else None
+            if (
+                not isinstance(resource, dict)
+                or resource.get("resourceType") == "OperationOutcome"
+                or resource.get("resourceType") != "Patient"
+            ):
+                raise FhirMdmLookupError("FHIR patient search contains an incomplete result")
             patient_id = resource["id"]
             if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id) or patient_id in {".", ".."}:
                 raise ValueError("Invalid FHIR patient ID")
-            matches[patient_id] = resource
+            if index < 20:
+                matches[patient_id] = resource
+        if any(
+            not isinstance(link, dict) or not isinstance(link.get("relation"), str)
+            for link in links
+        ):
+            raise FhirMdmLookupError("FHIR patient search returned invalid pagination")
 
         patients = {}
         for patient_id, resource in matches.items():
@@ -1346,7 +1390,11 @@ async def echosos_poc_notfall_patients(request: Request):
             patients[primary_id] = {
                 field: primary[field] for field in ("id", "name", "birthDate", "gender") if field in primary
             }
-        truncated = len(entries) > 20 or any(link["relation"] == "next" for link in links)
+        truncated = (
+            len(entries) > 20
+            or any(link["relation"] == "next" for link in links)
+            or (total is not None and total > len(entries))
+        )
     except FhirMdmMatchConflictError as exc:
         raise HTTPException(status_code=409, detail="MDM-Patientenzuordnung ist nicht eindeutig.") from exc
     except (FhirMdmLookupError, requests.RequestException, ValueError, KeyError, TypeError) as exc:
@@ -1374,11 +1422,38 @@ async def _load_echosos_mdm_chart(patient_id: str, request: Request) -> dict:
             if response.status_code != 200:
                 raise FhirMdmLookupError("FHIR patient chart could not be loaded")
             bundle = json.loads(response.body)
-            if bundle["resourceType"] != "Bundle" or not isinstance(bundle["entry"], list):
+            if (
+                not isinstance(bundle, dict)
+                or bundle.get("resourceType") != "Bundle"
+                or bundle.get("type") != "searchset"
+                or not isinstance(bundle.get("entry"), list)
+            ):
                 raise FhirMdmLookupError("FHIR patient chart did not return a Bundle")
+            links = bundle.get("link", [])
+            entries_on_page = bundle["entry"]
+            total = bundle.get("total")
+            if (
+                not isinstance(links, list)
+                or any(
+                    not isinstance(link, dict) or not isinstance(link.get("relation"), str)
+                    for link in links
+                )
+                or any(link["relation"] == "next" for link in links)
+                or (total is not None and (
+                    not isinstance(total, int)
+                    or isinstance(total, bool)
+                    or total != len(entries_on_page)
+                ))
+            ):
+                raise FhirMdmLookupError("FHIR patient chart results are incomplete")
             selected_patient_found = False
-            for entry in bundle["entry"]:
-                resource = entry["resource"]
+            for entry in entries_on_page:
+                resource = entry.get("resource") if isinstance(entry, dict) else None
+                if (
+                    not isinstance(resource, dict)
+                    or resource.get("resourceType") == "OperationOutcome"
+                ):
+                    raise FhirMdmLookupError("FHIR patient chart contains an incomplete result")
                 key = resource["resourceType"], resource["id"]
                 if not all(isinstance(part, str) and part for part in key):
                     raise FhirMdmLookupError("FHIR patient chart entry has no resource identity")
@@ -2661,6 +2736,7 @@ async def cda_prepare(
         await run_in_threadpool(
             _resolve_existing_bundle_resources, bundle, match_procedure_patients=True,
         )
+        _rewrite_cda_transaction_references(bundle)
         return await run_in_threadpool(validate_medication_import, bundle)
     except ET.ParseError as exc:
         raise HTTPException(

@@ -472,11 +472,105 @@ var statusText =
 channelMap.put(&apos;hapiStatusCode&apos;, statusText);
 channelMap.put(&apos;finalResponse&apos;, responseBody);
 
+function markHapiEmbeddedFailure(diagnostics) {
+    channelMap.put(
+        &apos;gatewayError&apos;,
+        JSON.stringify({
+            resourceType: &apos;OperationOutcome&apos;,
+            issue: [{
+                severity: &apos;error&apos;,
+                code: &apos;exception&apos;,
+                diagnostics: diagnostics
+            }]
+        })
+    );
+    channelMap.put(&apos;gatewayErrorStatusCode&apos;, &apos;502&apos;);
+    logger.error(diagnostics);
+}
+
 if (!/^[2-5][0-9]{2}$/.test(statusText)) {
     logger.error(
         &apos;HAPI: fehlender oder ungueltiger HTTP-Status&apos;
     );
     return;
+}
+
+if (statusText.charAt(0) === &apos;2&apos;) {
+    var parsed;
+
+    try {
+        parsed = JSON.parse(responseBody);
+    } catch (e) {
+        markHapiEmbeddedFailure(
+            &apos;HAPI import returned invalid JSON; commit status is unknown. Do not retry automatically.&apos;
+        );
+        return;
+    }
+
+    if (
+        parsed == null ||
+        typeof parsed !== &apos;object&apos; ||
+        Array.isArray(parsed)
+    ) {
+        markHapiEmbeddedFailure(
+            &apos;HAPI import returned an invalid response; commit status is unknown. Do not retry automatically.&apos;
+        );
+        return;
+    }
+
+    if (parsed.resourceType === &apos;OperationOutcome&apos;) {
+        markHapiEmbeddedFailure(
+            &apos;HAPI import returned OperationOutcome with HTTP 2xx; commit status is unknown. Do not retry automatically.&apos;
+        );
+        return;
+    }
+
+    if (
+        parsed.resourceType !== &apos;Bundle&apos; ||
+        (parsed.type !== &apos;transaction-response&apos; &amp;&amp;
+         parsed.type !== &apos;batch-response&apos;) ||
+        !Array.isArray(parsed.entry) ||
+        parsed.entry.length === 0
+    ) {
+        markHapiEmbeddedFailure(
+            &apos;HAPI import returned an invalid transaction response; commit status is unknown. Do not retry automatically.&apos;
+        );
+        return;
+    }
+
+    for (var i = 0; i &lt; parsed.entry.length; i++) {
+        var entry = parsed.entry[i];
+        var entryResponse = entry &amp;&amp; entry.response;
+        var entryResource = entry &amp;&amp; entry.resource;
+        var entryStatus = entryResponse &amp;&amp; String(entryResponse.status || &apos;&apos;);
+        var statusMatch = /^([1-5][0-9]{2})(?:\s|$)/.exec(entryStatus);
+        var outcome = entryResponse &amp;&amp; entryResponse.outcome;
+        var outcomeIssues = outcome &amp;&amp; outcome.issue;
+        var hasOutcomeError = outcome &amp;&amp; (
+            outcome.resourceType !== &apos;OperationOutcome&apos; ||
+            !Array.isArray(outcomeIssues) ||
+            outcomeIssues.length === 0 ||
+            outcomeIssues.some(function(issue) {
+                return !issue ||
+                    !/^(fatal|error|warning|information)$/.test(issue.severity) ||
+                    issue.severity === &apos;error&apos; ||
+                    issue.severity === &apos;fatal&apos;;
+            })
+        );
+
+        if (
+            !statusMatch ||
+            statusMatch[1].charAt(0) !== &apos;2&apos; ||
+            (entryResource &amp;&amp;
+             entryResource.resourceType === &apos;OperationOutcome&apos;) ||
+            hasOutcomeError
+        ) {
+            markHapiEmbeddedFailure(
+                &apos;HAPI import contains a failed or incomplete entry; commit status is unknown. Do not retry automatically.&apos;
+            );
+            return;
+        }
+    }
 }
 
 if (responseBody.trim() === &apos;&apos;) {

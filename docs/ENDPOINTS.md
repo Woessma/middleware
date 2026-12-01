@@ -498,7 +498,7 @@ Das ist der relevante Produktionsfluss, wenn wir Daten in den FHIR-Server import
 | `POST` | `/emediplan/import-bundle` | Validiert ein FHIR-Resource-Objekt oder Bundle und importiert es über BridgeLink | FHIR-JSON -> BridgeLink -> HAPI |
 | `POST` | `/emediplan/qr/convert` | Liest einen eMediplan-QR-Code und konvertiert ihn | eMediplan-QR -> FHIR |
 | `POST` | `/emediplan/qr/import` | Liest einen eMediplan-QR-Code, konvertiert und importiert über BridgeLink | eMediplan-QR -> FHIR -> BridgeLink -> HAPI |
-| `POST` | `/emediplan/epic-cda` | Konvertiert eMediplan-Daten in Epic-CDA-XML | eMediplan -> Epic CDA |
+| `POST` | `/emediplan/epic-cda` | Konvertiert eMediplan-Text oder QR-Daten aus PDF/Bild in Epic-CDA-XML | eMediplan -> FHIR -> Epic CDA |
 | `POST` | `/fhir/medications/epic-cda` | Konvertiert ein FHIR-Bundle in Epic-CDA-XML | FHIR -> Epic CDA |
 | `GET` | `/fhir/medications/epic-cda/from-server` | Liest Medikamente aus FHIR und liefert Epic-CDA-XML | FHIR -> Epic CDA |
 | `POST` | `/hl7v2/convert` | Konvertiert ORU^R01 in ein FHIR-Bundle | HL7v2 -> FHIR |

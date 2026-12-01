@@ -11,6 +11,7 @@ from main import app
 from services.echosos_service import (
     _blood_observations,
     _clinical_identity,
+    _existing_resource_id,
     _echosos_allergy_resources,
     _echosos_condition_resources,
     _echosos_organ_donation_consents,
@@ -31,7 +32,11 @@ from terminology.echosos import (
     ECHOSOS_MEDICAL_HISTORY,
     SNOMED_SYSTEM,
 )
-from services.fhir_mdm_service import FhirMdmMatchConflictError, MDM_RECORD_STATUS_SYSTEM
+from services.fhir_mdm_service import (
+    FhirMdmLookupError,
+    FhirMdmMatchConflictError,
+    MDM_RECORD_STATUS_SYSTEM,
+)
 from services.pmlc_auth_service import PmlcAuthError
 
 
@@ -45,6 +50,15 @@ COMPACT_QR_URL = (
     "&n2=Kontakt%202&p2=%2B41000000002"
     "&n3=Kontakt%203&p3=%2B41000000003&o=0&r=ACAE"
 )
+
+
+def _searchset(entries=(), **fields):
+    return {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "entry": list(entries),
+        **fields,
+    }
 
 
 class EchoSosReviewTests(unittest.TestCase):
@@ -267,6 +281,8 @@ class EchoSosServiceTests(unittest.TestCase):
         response = Mock()
         response.raise_for_status.return_value = None
         response.json.return_value = {
+            "resourceType": "Bundle",
+            "type": "searchset",
             "total": 0,
             "entry": [],
         }
@@ -286,6 +302,59 @@ class EchoSosServiceTests(unittest.TestCase):
             },
             "family-given-birthdate",
         )
+
+    @patch("services.echosos_service.warn_if_external_patient_duplicate")
+    @patch("services.echosos_service.requests.get")
+    def test_patient_search_rejects_http_200_operation_outcome(self, mock_get, duplicate_check):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "resourceType": "OperationOutcome",
+            "issue": [{"severity": "error", "code": "exception"}],
+        }
+        mock_get.return_value = response
+
+        with self.assertRaises(FhirMdmLookupError):
+            _patient_search({
+                "family": "Beispiel",
+                "given": "Eva",
+                "birth_date": "1990-01-15",
+            })
+
+        duplicate_check.assert_not_called()
+
+    @patch("services.echosos_service.requests.get")
+    def test_existing_resource_search_rejects_operation_outcome_entry(self, mock_get):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = _searchset([{
+            "resource": {
+                "resourceType": "OperationOutcome",
+                "issue": [{"severity": "error", "code": "exception"}],
+            },
+        }])
+        mock_get.return_value = response
+
+        with self.assertRaises(FhirMdmLookupError):
+            _existing_resource_id({
+                "resourceType": "Condition",
+                "identifier": [{"system": "urn:test", "value": "condition-1"}],
+            })
+
+    @patch("services.echosos_service.requests.get")
+    def test_existing_resource_search_rejects_unloaded_next_page(self, mock_get):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = _searchset(
+            [], link=[{"relation": "next", "url": "https://fhir.example/next"}],
+        )
+        mock_get.return_value = response
+
+        with self.assertRaises(FhirMdmLookupError):
+            _existing_resource_id({
+                "resourceType": "Condition",
+                "identifier": [{"system": "urn:test", "value": "condition-1"}],
+            })
 
     @patch("services.echosos_service.validate_coding", return_value={"status": "validated"})
     def test_all_generated_resource_identifiers_ignore_unrelated_qr_changes(self, _validate):
@@ -330,8 +399,10 @@ class EchoSosServiceTests(unittest.TestCase):
                 other_source = copy.deepcopy(legacy)
                 other_source["identifier"][0]["system"] = "https://example.org/other"
                 get.side_effect = [
-                    Mock(json=lambda: {"entry": []}),
-                    Mock(json=lambda: {"entry": [{"resource": item} for item in (different, other_source, legacy)]}),
+                    Mock(json=lambda: _searchset()),
+                    Mock(json=lambda: _searchset(
+                        [{"resource": item} for item in (different, other_source, legacy)]
+                    )),
                 ]
                 entry = _transaction_entry(resource)
                 self.assertEqual(entry["request"], {"method": "PUT", "url": resource["resourceType"] + "/legacy"})
@@ -397,8 +468,8 @@ class EchoSosServiceTests(unittest.TestCase):
         duplicate["id"] = "old-2"
         duplicate["identifier"][0]["value"] = "another-old-url-hash"
         get.side_effect = [
-            Mock(json=lambda: {"entry": []}),
-            Mock(json=lambda: {"entry": [{"resource": duplicate}, {"resource": legacy}]}),
+            Mock(json=lambda: _searchset()),
+            Mock(json=lambda: _searchset([{"resource": duplicate}, {"resource": legacy}])),
         ]
 
         entry = _transaction_entry(condition)
@@ -418,10 +489,10 @@ class EchoSosServiceTests(unittest.TestCase):
         other_status = copy.deepcopy(condition)
         other_status["clinicalStatus"] = {"coding": [{"code": "resolved"}]}
         get.side_effect = [
-            Mock(json=lambda: {"entry": []}),
-            Mock(json=lambda: {"entry": [
+            Mock(json=lambda: _searchset()),
+            Mock(json=lambda: _searchset([
                 {"resource": item} for item in (other_source, other_patient, other_status)
-            ]}),
+            ])),
         ]
 
         entry = _transaction_entry(condition)
@@ -434,7 +505,7 @@ class EchoSosServiceTests(unittest.TestCase):
         condition = _echosos_condition_resources(parse_echosos_data(COMPACT_QR_URL), "123")[0]
         existing = copy.deepcopy(condition)
         existing["id"] = "existing"
-        get.return_value = Mock(json=lambda: {"entry": [{"resource": existing}]})
+        get.return_value = Mock(json=lambda: _searchset([{"resource": existing}]))
 
         self.assertEqual(
             _transaction_entry(condition)["request"],
@@ -469,8 +540,8 @@ class EchoSosServiceTests(unittest.TestCase):
         duplicate["id"] = "old-2"
         duplicate["identifier"][0]["value"] = "another-old-url-hash"
         get.side_effect = [
-            Mock(json=lambda: {"entry": []}),
-            Mock(json=lambda: {"entry": [{"resource": legacy}, {"resource": duplicate}]}),
+            Mock(json=lambda: _searchset()),
+            Mock(json=lambda: _searchset([{"resource": legacy}, {"resource": duplicate}])),
         ]
 
         entry = _transaction_entry(allergy)
@@ -490,10 +561,10 @@ class EchoSosServiceTests(unittest.TestCase):
         other_reaction["id"] = "other-reaction"
         other_reaction["reaction"] = []
         get.side_effect = [
-            Mock(json=lambda: {"entry": []}),
-            Mock(json=lambda: {"entry": [
+            Mock(json=lambda: _searchset()),
+            Mock(json=lambda: _searchset([
                 {"resource": other_source}, {"resource": other_reaction},
-            ]}),
+            ])),
         ]
 
         entry = _transaction_entry(allergy)
@@ -506,7 +577,7 @@ class EchoSosServiceTests(unittest.TestCase):
         allergy = _echosos_allergy_resources(parse_echosos_data(COMPACT_QR_URL), "123")[0]
         existing = copy.deepcopy(allergy)
         existing["id"] = "existing"
-        get.return_value = Mock(json=lambda: {"entry": [{"resource": existing}]})
+        get.return_value = Mock(json=lambda: _searchset([{"resource": existing}]))
 
         entry = _transaction_entry(allergy)
 
@@ -534,7 +605,7 @@ class EchoSosServiceTests(unittest.TestCase):
             existing["verificationStatus"]["coding"][0]["code"] = status
             existing["asserter"] = {"reference": "Practitioner/doctor"}
             existing["recorder"] = {"reference": "Practitioner/recorder"}
-            get.return_value = Mock(json=lambda: {"entry": [{"resource": existing}]})
+            get.return_value = Mock(json=lambda: _searchset([{"resource": existing}]))
             result = _transaction_entry(allergy)["resource"]
             for key in ("verificationStatus", "asserter", "recorder"):
                 self.assertEqual(result[key], existing[key])

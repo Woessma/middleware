@@ -328,6 +328,69 @@ class EmediplanServiceTests(unittest.TestCase):
         )
         self.assertEqual(len(entries), 1)
 
+    @patch("services.emediplan_service.lookup_gln", return_value=None)
+    def test_epic_cda_resolves_e_mediplan_bundle_full_urls(self, _lookup_gln):
+        source = self._sample_emediplan_object()
+        source["Medicaments"][0]["PrscbBy"] = "7601009545993"
+        bundle = emediplan_to_fhir_bundle(json.dumps(source).encode("utf-8"))
+        ns = {"hl7": "urn:hl7-org:v3"}
+
+        root = ET.fromstring(fhir_medications_to_epic_cda(bundle))
+
+        medication = next(
+            entry["resource"] for entry in bundle["entry"]
+            if entry["resource"]["resourceType"] == "Medication"
+        )
+        code = root.find(".//hl7:manufacturedMaterial/hl7:code", ns)
+        self.assertEqual(code.get("code"), medication["code"]["coding"][0]["code"])
+        self.assertNotIn("Unknown medication", "".join(root.itertext()))
+        author_id = root.find(".//hl7:substanceAdministration/hl7:author/hl7:assignedAuthor/hl7:id", ns)
+        self.assertEqual(author_id.get("extension"), "7601009545993")
+
+    def test_epic_cda_includes_e_mediplan_measurements_and_risks(self):
+        source = self._sample_emediplan_object()
+        source["Patient"]["Med"] = {
+            "Meas": [{"Type": 1, "Unit": 2, "Val": "53"}],
+            "Rc": [{"Id": 1, "R": [577]}, {"Id": 6, "R": [555]}],
+        }
+        bundle = emediplan_to_fhir_bundle(json.dumps(source).encode("utf-8"))
+        ns = {"hl7": "urn:hl7-org:v3"}
+        root = ET.fromstring(fhir_medications_to_epic_cda(bundle))
+        sections = {
+            section.findtext("hl7:title", namespaces=ns): [
+                item.text for item in section.findall("hl7:text/hl7:list/hl7:item", ns)
+            ]
+            for section in root.findall(".//hl7:section", ns)
+        }
+        self.assertEqual(sections["Messwerte"], ["Body weight: 53.0 kg"])
+        self.assertEqual(sections["eMediplan-Risikoangaben"], [
+            "Renal insufficiency: Renal insufficiency, mild (Clcr >=60-89 ml/min)",
+            "Allergies: Allergy to penicillins",
+        ])
+
+        observation = next(
+            entry["resource"] for entry in bundle["entry"]
+            if entry["resource"]["resourceType"] == "Observation"
+        )
+        observation["subject"]["reference"] = "Patient/another"
+        root = ET.fromstring(fhir_medications_to_epic_cda(bundle))
+        self.assertNotIn("Messwerte", [
+            section.findtext("hl7:title", namespaces=ns)
+            for section in root.findall(".//hl7:section", ns)
+        ])
+
+    def test_epic_cda_rejects_incomplete_emediplan_measurements(self):
+        source = self._sample_emediplan_object()
+        source["Patient"]["Med"] = {"Meas": [{"Type": 1, "Unit": 2, "Val": "53"}]}
+        bundle = emediplan_to_fhir_bundle(json.dumps(source).encode("utf-8"))
+        observation = next(
+            entry["resource"] for entry in bundle["entry"]
+            if entry["resource"]["resourceType"] == "Observation"
+        )
+        observation["valueQuantity"].pop("value")
+        with self.assertRaisesRegex(ValueError, "measurement requires"):
+            fhir_medications_to_epic_cda(bundle)
+
     def test_epic_cda_includes_extended_patient_role_demographics(self):
         bundle = {
             "resourceType": "Bundle",
@@ -459,6 +522,11 @@ class EmediplanServiceTests(unittest.TestCase):
                                     "display": "1551274",
                                 },
                                 {
+                                    "system": "urn:oid:2.51.1.1",
+                                    "code": "7680485780715",
+                                    "display": "Torem 10, Tabletten",
+                                },
+                                {
                                     "system": "http://snomed.info/sct",
                                     "code": "27658006",
                                     "display": "Amoxicillin (substance)",
@@ -491,14 +559,14 @@ class EmediplanServiceTests(unittest.TestCase):
 
         self.assertIsNotNone(code_node)
         self.assertEqual(code_node.attrib.get("code"), "7680485780715")
-        self.assertEqual(code_node.attrib.get("codeSystem"), "urn:epc:id:sgtin")
+        self.assertEqual(code_node.attrib.get("codeSystem"), "2.51.1.1")
 
         translations = root.findall(
             ".//hl7:manufacturedMaterial/hl7:code/hl7:translation",
             ns,
         )
 
-        self.assertEqual(len(translations), 2)
+        self.assertEqual(len(translations), 1)
 
         translation_pairs = {
             (item.attrib.get("codeSystem"), item.attrib.get("code"))
@@ -507,18 +575,36 @@ class EmediplanServiceTests(unittest.TestCase):
 
         self.assertIn(
             (
-                "https://emediplan.ch/fhir/NamingSystem/pharmacode",
-                "1551274",
-            ),
-            translation_pairs,
-        )
-        self.assertIn(
-            (
-                "http://snomed.info/sct",
+                "2.16.840.1.113883.6.96",
                 "27658006",
             ),
             translation_pairs,
         )
+        narrative = "".join(root.itertext())
+        self.assertIn("urn:epc:id:sgtin: 7680485780715", narrative)
+        self.assertIn("https://emediplan.ch/fhir/NamingSystem/pharmacode: 1551274", narrative)
+        self.assertEqual(code_node.find("hl7:originalText/hl7:reference", ns).get("value"), "#med1")
+
+    def test_epic_cda_preserves_invalid_code_system_and_text_only_route(self):
+        bundle = emediplan_to_fhir_bundle(json.dumps(self._sample_emediplan_object()).encode())
+        medication = next(
+            entry["resource"] for entry in bundle["entry"]
+            if entry["resource"]["resourceType"] == "Medication"
+        )
+        medication["code"] = {"coding": [{"system": "urn:oid:1.40.1", "code": "local"}]}
+        statement = next(
+            entry["resource"] for entry in bundle["entry"]
+            if entry["resource"]["resourceType"] == "MedicationStatement"
+        )
+        statement["dosage"][0]["route"] = {"coding": [{"display": "Local route"}]}
+        root = ET.fromstring(fhir_medications_to_epic_cda(bundle))
+        ns = {"hl7": "urn:hl7-org:v3"}
+        code = root.find(".//hl7:manufacturedMaterial/hl7:code", ns)
+        self.assertEqual(code.get("nullFlavor"), "UNK")
+        self.assertIsNone(code.get("codeSystem"))
+        self.assertIn("urn:oid:1.40.1: local", "".join(root.itertext()))
+        self.assertIn("Einnahmeweg: Local route", "".join(root.itertext()))
+        self.assertIsNone(root.find(".//hl7:substanceAdministration/hl7:routeCode", ns))
 
     def test_epic_cda_includes_medication_list_items(self):
         bundle = {
@@ -615,7 +701,12 @@ class EmediplanServiceTests(unittest.TestCase):
                                             "system": "http://snomed.info/sct",
                                             "code": "26643006",
                                             "display": "Oral route",
-                                        }
+                                        },
+                                        {
+                                            "system": "https://example.test/route",
+                                            "code": "route-1",
+                                            "display": "Local route",
+                                        },
                                     ]
                                 },
                             }
@@ -656,14 +747,19 @@ class EmediplanServiceTests(unittest.TestCase):
         )
         self.assertIsNotNone(route_code)
         self.assertEqual(route_code.attrib.get("code"), "26643006")
+        self.assertEqual(route_code.attrib.get("codeSystem"), "2.16.840.1.113883.6.96")
+        self.assertIn("https://example.test/route: route-1 (Local route)", "".join(root.itertext()))
 
         medication_code = root.find(
             ".//hl7:manufacturedMaterial/hl7:code",
             ns,
         )
         self.assertIsNotNone(medication_code)
-        self.assertEqual(medication_code.attrib.get("code"), "7680485780715")
-        self.assertEqual(medication_code.attrib.get("codeSystem"), "urn:epc:id:sgtin")
+        self.assertEqual(medication_code.attrib.get("nullFlavor"), "UNK")
+        self.assertIsNone(medication_code.attrib.get("code"))
+        self.assertEqual(medication_code.find("hl7:originalText/hl7:reference", ns).get("value"), "#med1")
+        self.assertIsNone(medication_code.find("hl7:translation", ns))
+        self.assertIn("urn:epc:id:sgtin: 7680485780715", "".join(root.itertext()))
 
         annotation_texts = {
             item.text

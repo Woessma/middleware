@@ -21,6 +21,10 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.hl7.fhir.r4.model.Patient;
 import org.junit.jupiter.api.AfterAll;
@@ -38,6 +42,7 @@ class PatientIdentifierProjectorIT {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ObjectMapper json = new ObjectMapper();
     private record Graph(long sourcePid, long goldenPid, String sourceId, String value) {}
+    private record MergeAttempt(Graph source, HttpResponse<String> response) {}
 
     @Test
     void realProjectionHasTheSameTransactionAsAckAndReplaysWithoutWriting() throws Exception {
@@ -127,6 +132,40 @@ class PatientIdentifierProjectorIT {
         }
     }
 
+    @Test
+    void historyRewriteReprojectsCurrentPatientWithoutCapturingPayload() throws Exception {
+        Graph graph = prepare();
+        drain();
+        String goldenVersion = read(graph.goldenPid()).getIdElement().getVersionIdPart();
+        try (Connection db = open()) {
+            execute(db, """
+                    UPDATE hfj_res_ver
+                    SET res_text_vc='synthetic-history-rewrite'
+                    WHERE pid=(
+                        SELECT min(pid) FROM hfj_res_ver
+                        WHERE res_id=%d AND res_type='Patient'
+                    )
+                    """.formatted(graph.sourcePid()));
+            assertTrue(Long.parseLong(scalar(db, """
+                    SELECT count(*) FROM omni_projection_event
+                    WHERE table_name='hfj_res_ver' AND operation='UPDATE'
+                        AND %d=ANY(affected_pids)
+                    """.formatted(graph.sourcePid()))) > 0);
+            assertEquals("false", scalar(db, """
+                    SELECT EXISTS(
+                        SELECT FROM omni_projection_event
+                        WHERE table_name='hfj_res_ver'
+                            AND (old_metadata::text || coalesce(new_metadata::text, ''))
+                                LIKE '%synthetic-history-rewrite%'
+                    )
+                    """));
+        }
+        apply(claim(30000));
+        drain();
+        assertEquals(goldenVersion, read(graph.goldenPid()).getIdElement().getVersionIdPart());
+        assertTrue(contains(read(graph.goldenPid()), graph.value()));
+    }
+
     @ParameterizedTest
     @CsvSource({"false,false", "true,false", "true,true"})
     void nativeGoldenMergeReassignsSourcesAndPreservesManualOwnership(
@@ -180,6 +219,76 @@ class PatientIdentifierProjectorIT {
         if (withManual) {
             assertEquals(2, golden.getIdentifier().stream()
                     .filter(i -> "urn:synthetic:native".equals(i.getSystem())).count());
+        }
+    }
+
+    @Test
+    void parallelMergesIntoOneGoldenAreAtomicAndRetryable() throws Exception {
+        Graph first = prepare();
+        Graph second = prepare();
+        Graph target = prepare();
+        drain();
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        HttpResponse<String> firstResponse;
+        HttpResponse<String> secondResponse;
+        try {
+            Future<HttpResponse<String>> firstMerge = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting to start the parallel merge");
+                }
+                return send(control + "/merge?parallelBarrier=true", "POST",
+                        "{\"fromPid\":" + first.goldenPid() + ",\"toPid\":" + target.goldenPid() + "}");
+            });
+            Future<HttpResponse<String>> secondMerge = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting to start the parallel merge");
+                }
+                return send(control + "/merge?parallelBarrier=true", "POST",
+                        "{\"fromPid\":" + second.goldenPid() + ",\"toPid\":" + target.goldenPid() + "}");
+            });
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "Both merges must reach the start barrier");
+            start.countDown();
+            firstResponse = firstMerge.get(60, TimeUnit.SECONDS);
+            secondResponse = secondMerge.get(60, TimeUnit.SECONDS);
+            assertFalse(firstResponse.body().contains("parallel merge barrier"), firstResponse.body());
+            assertFalse(secondResponse.body().contains("parallel merge barrier"), secondResponse.body());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+        drain();
+        for (MergeAttempt attempt : List.of(
+                new MergeAttempt(first, firstResponse),
+                new MergeAttempt(second, secondResponse))) {
+            boolean redirected = MdmResourceUtil.isGoldenRecordRedirected(read(attempt.source().goldenPid()));
+            if (attempt.response().statusCode() >= 200 && attempt.response().statusCode() < 300) {
+                assertTrue(redirected, "A successful merge must publish its redirect");
+            } else {
+                assertFalse(redirected, "A failed merge must not partially publish its redirect");
+                var retry = send(control + "/merge", "POST",
+                        "{\"fromPid\":" + attempt.source().goldenPid()
+                                + ",\"toPid\":" + target.goldenPid() + "}");
+                assertEquals(200, retry.statusCode(), retry.body());
+                drain();
+            }
+        }
+        drain();
+        assertTrue(MdmResourceUtil.isGoldenRecordRedirected(read(first.goldenPid())));
+        assertTrue(MdmResourceUtil.isGoldenRecordRedirected(read(second.goldenPid())));
+        Patient merged = read(target.goldenPid());
+        assertTrue(contains(merged, first.value()));
+        assertTrue(contains(merged, second.value()));
+        try (Connection db = open()) {
+            assertEquals("3", scalar(db, """
+                    SELECT count(*) FROM mpi_link
+                    WHERE golden_resource_pid=%d AND target_pid IN (%d,%d,%d) AND match_result=%d
+                    """.formatted(target.goldenPid(), first.sourcePid(), second.sourcePid(),
+                    target.sourcePid(), MdmMatchResultEnum.MATCH.ordinal())));
         }
     }
 

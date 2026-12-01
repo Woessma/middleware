@@ -55,9 +55,10 @@ public final class PatientIdentifierProjector implements PatientProjectionWorker
     private final EntityManagerFactory factory;
     private final IFhirResourceDao<Patient> patients;
     private final IMdmLinkQuerySvc links;
+    private final boolean labAutoRetryEnabled;
 
     public PatientIdentifierProjector(HapiTransactionService transactions, EntityManagerFactory factory,
-            DaoRegistry registry, IMdmLinkQuerySvc links) {
+            DaoRegistry registry, IMdmLinkQuerySvc links, boolean labAutoRetryEnabled) {
         if (!(transactions.getTransactionManager() instanceof JpaTransactionManager manager)
                 || manager.getEntityManagerFactory() != factory) {
             throw new IllegalArgumentException("Projector must use the HAPI JPA transaction manager and factory");
@@ -66,6 +67,7 @@ public final class PatientIdentifierProjector implements PatientProjectionWorker
         this.factory = factory;
         this.patients = registry.getResourceDao(Patient.class);
         this.links = links;
+        this.labAutoRetryEnabled = labAutoRetryEnabled;
     }
 
     public Optional<Claim> claim(UUID worker, int leaseMillis) {
@@ -95,10 +97,27 @@ public final class PatientIdentifierProjector implements PatientProjectionWorker
                         readiness = rows.getString(1);
                     }
                     return switch (readiness) {
+                        case "READY" -> new Poll(PollStatus.RUNNABLE, Optional.empty());
                         case "BLOCKED_UNRESOLVED_CAPTURE" ->
                             new Poll(PollStatus.BLOCKED_UNRESOLVED_CAPTURE, Optional.empty());
-                        case "BLOCKED_RETRY_EXHAUSTED" ->
-                            new Poll(PollStatus.BLOCKED_RETRY_EXHAUSTED, Optional.empty());
+                        case "BLOCKED_RETRY_EXHAUSTED" -> {
+                            if (labAutoRetryEnabled) {
+                                try (var sql = connection.createStatement();
+                                        var rows = sql.executeQuery("SELECT omni_projection_rearm_exhausted()")) {
+                                    if (!rows.next()) {
+                                        throw new IllegalStateException("Projection retry recovery returned no row");
+                                    }
+                                    boolean rearmed = rows.getBoolean(1);
+                                    if (rows.wasNull()) {
+                                        throw new IllegalStateException("Projection retry recovery returned null");
+                                    }
+                                    if (rearmed) {
+                                        yield new Poll(PollStatus.RUNNABLE, Optional.empty());
+                                    }
+                                }
+                            }
+                            yield new Poll(PollStatus.BLOCKED_RETRY_EXHAUSTED, Optional.empty());
+                        }
                         case "BLOCKED_PROJECTION_PENDING", "BLOCKED_READER_NOT_PUBLISHED" ->
                             new Poll(PollStatus.RUNNABLE, claim(connection, worker, leaseMillis));
                         default -> throw new IllegalStateException("Unsupported Patient projector publication status");

@@ -15,7 +15,7 @@ import requests
 from config import FHIR_BASE
 from fhir.narrative import ensure_resource_narrative
 from services.patient_service import warn_if_external_patient_duplicate
-from services.fhir_mdm_service import find_mdm_match
+from services.fhir_mdm_service import FhirMdmLookupError, find_mdm_match
 from services.terminology_service import validate_coding
 from terminology.echosos import (
     ECHOSOS_ALLERGENS,
@@ -640,6 +640,53 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
     return result
 
 
+def _echosos_search_entries(response, resource_type):
+    try:
+        bundle = response.json()
+    except ValueError as exc:
+        raise FhirMdmLookupError("EchoSOS FHIR search returned invalid JSON") from exc
+    if (
+        not isinstance(bundle, dict)
+        or bundle.get("resourceType") != "Bundle"
+        or bundle.get("type") != "searchset"
+    ):
+        raise FhirMdmLookupError("EchoSOS FHIR search did not return a searchset Bundle")
+
+    entries = bundle.get("entry", [])
+    links = bundle.get("link", [])
+    if (
+        not isinstance(entries, list)
+        or not isinstance(links, list)
+        or not all(
+            isinstance(link, dict) and isinstance(link.get("relation"), str)
+            for link in links
+        )
+    ):
+        raise FhirMdmLookupError("EchoSOS FHIR search returned invalid entries or pagination")
+    total = bundle.get("total")
+    if total is not None and (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or total < len(entries)
+    ):
+        raise FhirMdmLookupError("EchoSOS FHIR search returned an invalid result count")
+    if any(link["relation"] == "next" for link in links) or (
+        total is not None and total > len(entries)
+    ):
+        raise FhirMdmLookupError("EchoSOS FHIR search results are incomplete")
+
+    for entry in entries:
+        resource = entry.get("resource") if isinstance(entry, dict) else None
+        if (
+            not isinstance(resource, dict)
+            or resource.get("resourceType") == "OperationOutcome"
+        ):
+            raise FhirMdmLookupError("EchoSOS FHIR search contains an incomplete result")
+        if resource.get("resourceType") != resource_type:
+            raise FhirMdmLookupError("EchoSOS FHIR search returned an unexpected resource")
+    return entries
+
+
 def _patient_search(data, check_external_duplicates=True):
     search_params = {
         "family": data["family"],
@@ -653,11 +700,10 @@ def _patient_search(data, check_external_duplicates=True):
         timeout=15,
     )
     response.raise_for_status()
-    result = response.json()
+    entries = _echosos_search_entries(response, "Patient")
     if check_external_duplicates:
         warn_if_external_patient_duplicate(search_params, "family-given-birthdate")
-    entries = result.get("entry", [])
-    if result.get("total", len(entries)) > 1 or len(entries) > 1:
+    if len(entries) > 1:
         raise EchoSosPatientMatchConflictError(
             "EchoSOS-Patientensuche mit Name und Geburtsdatum ist nicht eindeutig"
         )
@@ -997,7 +1043,7 @@ def _existing_resource_id(resource):
         timeout=15,
     )
     response.raise_for_status()
-    entries = response.json().get("entry", [])
+    entries = _echosos_search_entries(response, resource_type)
     if len(entries) > 1:
         raise ValueError(f"EchoSOS-Identifier fuer {resource_type} ist nicht eindeutig")
     legacy_system = {
@@ -1022,13 +1068,11 @@ def _existing_resource_id(resource):
             timeout=15,
         )
         response.raise_for_status()
-        bundle = response.json()
-        if any(link.get("relation") == "next" for link in bundle.get("link", [])):
-            raise ValueError(f"EchoSOS-{resource_type}-Abgleich unvollständig: mehr als eine Ergebnisseite")
+        legacy_entries = _echosos_search_entries(response, resource_type)
         identity = _clinical_identity(resource)
         candidates = [
             entry
-            for entry in bundle.get("entry", [])
+            for entry in legacy_entries
             if any(
                 item.get("system") == legacy_system
                 for item in entry.get("resource", {}).get("identifier", [])

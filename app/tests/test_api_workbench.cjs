@@ -31,8 +31,18 @@ test('only implemented routes are released', () => {
   assert.deepEqual(Array.from(cases, item => item.id), [
     'patient-everything', 'bundle-import', 'cda-convert', 'cda-source-validate', 'cda-validate', 'cda-bundle-validate', 'pmlc-generate', 'cda-import',
     'vacd-convert', 'vacd-validate', 'vacd-husky-validate', 'vacd-bundle-husky-validate', 'vacd-send',
-    'emed-convert', 'emed-validate', 'emed-import', 'emed-qr-convert', 'emed-qr-validate', 'emed-qr-import', 'echosos-resolve'
+    'emed-convert', 'emed-validate', 'emed-import', 'emed-qr-convert', 'emed-qr-validate', 'emed-qr-import', 'echosos-resolve', 'emed-epic',
+    'vacd-epic-convert', 'vacd-epic-immunization-convert'
   ]);
+});
+
+test('eMediplan QR to EPIC CDA is available as a file upload', () => {
+  const {cases} = workbench();
+  const item = cases.find(item => item.id === 'emed-epic');
+  assert.ok(item);
+  assert.equal(item.name, 'eMediplan QR (PDF/Bild) → EPIC CDA');
+  assert.equal(item.path, '/emediplan/epic-cda');
+  assert.equal(item.input, 'binary-file');
 });
 
 for (const id of ['emed-convert', 'emed-import']) {
@@ -80,7 +90,7 @@ test('FHIR bundle import uses the supported BridgeLink import route', () => {
   assert.equal(context.requestFor(item).headers['Content-Type'], 'application/fhir+json');
 });
 
-for (const id of ['emed-qr-convert', 'emed-qr-validate', 'emed-qr-import']) {
+for (const id of ['emed-qr-convert', 'emed-qr-validate', 'emed-qr-import', 'emed-epic']) {
   test(`${id}: multipart file goes to the existing same-origin middleware endpoint`, () => {
     const {context, elements, cases} = workbench();
     const item = cases.find(item => item.id === id);
@@ -88,6 +98,7 @@ for (const id of ['emed-qr-convert', 'emed-qr-validate', 'emed-qr-import']) {
     elements.fileInput.files = [Object.assign(new Blob(['synthetic'], {type: 'image/png'}), {name: 'qr.png'})];
     const request = context.requestFor(item);
     assert.equal(context.urlFor(item).href, 'https://middleware.example' + item.path);
+    assert.equal(request.headers.Authorization, 'Bearer synthetic-test-token');
     assert.equal(request.headers['Content-Type'], undefined);
     assert.equal(request.body.get('file').name, 'qr.png');
   });
@@ -214,6 +225,7 @@ test('response metadata separates the browser URL from the configured processing
     ['cda-import', 'Middleware → BridgeLink → HAPI'],
     ['emed-import', 'BridgeLink → Middleware → BridgeLink → HAPI'],
     ['emed-qr-convert', 'Middleware (QR-Dekodierung und Konvertierung, kein HAPI-Write)'],
+    ['emed-epic', 'Middleware (QR-Dekodierung → FHIR → EPIC CDA, kein HAPI-Write)'],
     ['vacd-send', 'Middleware → konfiguriertes externes VACD-FHIR-Ziel'],
     ['cda-source-validate', 'Middleware → interner Husky-CDA-Validator (keine Speicherung)'],
     ['pmlc-generate', 'Middleware → interner HAPI (nur Lesen) → Husky CH-EMED-EPR (keine Speicherung)'],

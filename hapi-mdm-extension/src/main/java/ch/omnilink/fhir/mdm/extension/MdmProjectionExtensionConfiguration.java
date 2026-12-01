@@ -11,6 +11,7 @@ import ca.uhn.fhir.mdm.svc.IBulkExportMdmFullResourceExpander;
 import javax.sql.DataSource;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -66,8 +67,9 @@ public class MdmProjectionExtensionConfiguration {
             HapiTransactionService transactions,
             jakarta.persistence.EntityManagerFactory factory,
             ca.uhn.fhir.jpa.api.dao.DaoRegistry registry,
-            ca.uhn.fhir.mdm.api.IMdmLinkQuerySvc links) {
-        return new PatientIdentifierProjector(transactions, factory, registry, links);
+            ca.uhn.fhir.mdm.api.IMdmLinkQuerySvc links,
+            @Value("${omnilink.mdm.projection.lab-auto-retry.enabled:false}") boolean labAutoRetryEnabled) {
+        return new PatientIdentifierProjector(transactions, factory, registry, links, labAutoRetryEnabled);
     }
 
     @Bean

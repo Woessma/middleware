@@ -13,6 +13,33 @@ from services.pmlc_auth_service import PmlcAuthError
 
 
 class EchoSosFhirProxyTests(unittest.TestCase):
+    def test_mdm_chart_rejects_embedded_operation_outcome(self):
+        body = {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "entry": [
+                {"resource": {"resourceType": "Patient", "id": "patient"}},
+                {"resource": {
+                    "resourceType": "OperationOutcome",
+                    "issue": [{"severity": "error", "code": "exception"}],
+                }},
+            ],
+        }
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.find_linked_golden_id", return_value=None),
+            patch("main.find_confirmed_patient_source_ids", return_value=[]),
+            patch("main._proxy_echosos_fhir_request", return_value=Mock(
+                status_code=200, body=json.dumps(body).encode(),
+            )),
+        ):
+            response = self.client.get(
+                "/echosos/fhir/Patient/patient/$mdm-everything", headers=self.headers,
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("nicht vollständig", response.json()["detail"])
+
     def test_mdm_chart_keeps_one_patient_and_includes_confirmed_source_resources(self):
         def chart(path, *_args, **_kwargs):
             patient_id = path.split("/")[1]
@@ -27,7 +54,8 @@ class EchoSosFhirProxyTests(unittest.TestCase):
                 {"resourceType": "Practitioner", "id": "shared"},
             ]
             return Mock(status_code=200, body=json.dumps({
-                "resourceType": "Bundle", "entry": [{"resource": r} for r in resources],
+                "resourceType": "Bundle", "type": "searchset",
+                "entry": [{"resource": r} for r in resources],
             }).encode())
 
         with (
@@ -72,6 +100,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         demographic_fields = {"name": [{"family": "Beispiel"}], "birthDate": "1980-01-02"}
         upstream = {
             "resourceType": "Bundle",
+            "type": "searchset",
             "entry": [
                 {"resource": {"resourceType": "Patient", "id": pid, **demographic_fields}}
                 for pid in ("source", "golden", "unlinked")
@@ -97,6 +126,57 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         })
         lookup.assert_awaited_once()
 
+    def test_poc_search_rejects_embedded_operation_outcome(self):
+        body = {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "entry": [
+                {"resource": {"resourceType": "Patient", "id": "patient"}},
+                {"resource": {
+                    "resourceType": "OperationOutcome",
+                    "issue": [{"severity": "error", "code": "exception"}],
+                }},
+            ],
+        }
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.find_linked_golden_id") as mdm_lookup,
+            patch("main._proxy_echosos_fhir_request", return_value=Mock(
+                status_code=200, body=json.dumps(body).encode(),
+            )),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-patients",
+                params={"identifier": "urn:test|1"},
+                headers=self.headers,
+            )
+
+        self.assertEqual(response.status_code, 502)
+        mdm_lookup.assert_not_called()
+
+    def test_poc_search_marks_unloaded_total_as_truncated(self):
+        body = {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "total": 2,
+            "entry": [{"resource": {"resourceType": "Patient", "id": "patient"}}],
+        }
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.find_linked_golden_id", return_value=None),
+            patch("main._proxy_echosos_fhir_request", return_value=Mock(
+                status_code=200, body=json.dumps(body).encode(),
+            )),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-patients",
+                params={"identifier": "urn:test|1"},
+                headers=self.headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["truncated"])
+
     def test_poc_search_loads_golden_patient_for_source_only_identifier_match(self):
         source = {"resourceType": "Patient", "id": "source"}
         golden = {"resourceType": "Patient", "id": "golden", "gender": "female"}
@@ -105,7 +185,8 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             patch("main.find_linked_golden_id", return_value="golden"),
             patch("main._proxy_echosos_fhir_request", side_effect=[
                 Mock(status_code=200, body=json.dumps({
-                    "resourceType": "Bundle", "entry": [{"resource": source}],
+                    "resourceType": "Bundle", "type": "searchset",
+                    "entry": [{"resource": source}],
                 }).encode()),
                 Mock(status_code=200, body=json.dumps(golden).encode()),
             ]) as lookup,
@@ -125,7 +206,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             patch("main.find_linked_golden_id", side_effect=FhirMdmMatchConflictError("ambiguous")),
             patch("main._proxy_echosos_fhir_request", return_value=Mock(
                 status_code=200,
-                body=b'{"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Patient","id":"source"}}]}',
+                body=b'{"resourceType":"Bundle","type":"searchset","entry":[{"resource":{"resourceType":"Patient","id":"source"}}]}',
             )),
         ):
             response = self.client.get(
@@ -178,6 +259,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             ]
             return Mock(status_code=200, body=json.dumps({
                 "resourceType": "Bundle",
+                "type": "searchset",
                 "entry": [{"resource": r} for r in resources],
             }).encode())
         everything.side_effect = chart
@@ -331,6 +413,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             status_code=200,
             body=json.dumps({
                 "resourceType": "Bundle",
+                "type": "searchset",
                 "entry": [
                     {"resource": patient},
                     {"resource": {

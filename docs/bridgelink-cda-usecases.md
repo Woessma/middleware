@@ -1,5 +1,15 @@
 # BridgeLink: CDA-Use-Cases und Channel-Einstellungen
 
+## CDA-EPIC-Testimport (2026-12-01)
+
+Der spätere Import über den Testclient lieferte eine erfolgreiche
+Transaktionsantwort mit 56 angelegten Einträgen. Der konfigurierte Datenweg
+führte dabei über das externe Gateway; CDA-Rohdaten und Bearer-Token wurden
+darüber geleitet. Ein externer Terminologiedienst war ebenfalls konfiguriert;
+tatsächliche CDA-bezogene Lookups sind nicht einzeln belegt. Der Vorfall ist
+datenschutzrechtlich zu prüfen. Für weitere Tests muss der gesamte Datenweg
+vorher abgesichert werden. Details und MDM-Prüfung: [HAPI MDM](hapi-mdm.md).
+
 ## CDA-AT-Mapping und Importnachweis (2026-11-19)
 
 Die CDA-AT-Konvertierung laesst bei numerischen Observationswerten ohne
@@ -55,6 +65,11 @@ Korrekturen:
 - Im Document werden lokale Ressourcenreferenzen auf die vorhandenen
   Bundle-fullUrls umgeschrieben. Transaction-Requests und Identifier bleiben
   unveraendert.
+- Im lokalen Arbeitsstand schreibt `/cda/prepare` bundle-interne relative
+  Referenzen nach der bestehenden Ressourcenabstimmung auf die jeweiligen
+  `fullUrl`-Werte um, bevor das fertige Bundle validiert wird. Referenzen auf externe oder
+  enthaltene Ressourcen bleiben unveraendert; mehrdeutige Bundle-Identitaeten
+  blockieren die Vorbereitung. Die Anpassung ist noch nicht deployt.
 
 **Bewusste Profilkorrektur:** Der generische CDA-Konverter deklariert seine
 Composition jetzt als CH Core statt pauschal als CH IPS und behaelt den

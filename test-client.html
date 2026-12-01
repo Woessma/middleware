@@ -142,7 +142,7 @@
       ['EchoSOS','echosos-resolve','EchoSOS URL → FHIR Import über BridgeLink','POST','/echosos/resolve','text','Sendet die EchoSOS-URL aus dem QR-Code an BridgeLink; die Middleware bereitet das Bundle für den HAPI-Write vor.'],
       ['EchoSOS','echosos-qr','EchoSOS QR/PKPass → BridgeLink FHIR Import','POST','/echosos/qr','binary-file','Dekodiert EchoSOS, sucht den Patienten nach Name und Geburtsdatum und liefert ein Transaction-Bundle an BridgeLink für den HAPI-Write.'],
       ['EPIC CDA','fhir-epic','FHIR Bundle → EPIC CDA','POST','/fhir/medications/epic-cda','json','Erzeugt ein EPIC-Medikations-CDA aus einem FHIR-Bundle.',sampleBundle],
-      ['EPIC CDA','emed-epic','eMediplan → EPIC CDA','POST','/emediplan/epic-cda','binary-file','Konvertiert eMediplan (Text, PDF oder Bild mit QR-Code) über FHIR in ein EPIC-Medikations-CDA.'],
+      ['EPIC CDA','emed-epic','eMediplan QR (PDF/Bild) → EPIC CDA','POST','/emediplan/epic-cda','binary-file','Konvertiert eMediplan-Text oder einen QR-Code aus PDF/Bild über FHIR in ein EPIC-Medikations-CDA.',undefined,[],'same-origin'],
       ['EPIC CDA','server-epic','FHIR-Server → EPIC CDA','GET','/fhir/medications/epic-cda/from-server','none','Liest Medikationen aus FHIR und erzeugt ein EPIC-CDA.',undefined,[{name:'patient_id',label:'Patient-ID',type:'text',placeholder:'optional'},{name:'count',label:'Max. Treffer',type:'number',value:'100'}]],
       ['EPIC Sandbox','vacd-epic-convert','Epic FHIR-Bundle → CH VACD validieren','POST','/fhir/vacd/convert','json','Wandelt ein aus der Epic Sandbox abgefragtes FHIR-Document-Bundle in ein CH-VACD-Immunization-Administration-Dokument um und validiert es intern. Keine Speicherung und kein Versand.',undefined,[],'same-origin'],
       ['EPIC Sandbox','vacd-epic-immunization-convert','EPIC-CH VACD: Immunization-Searchset → CH VACD validieren','POST','/fhir/vacd/convert','json','Wandelt ein Epic Immunization.Search-Ergebnis (searchset) in ein CH-VACD-Immunization-Administration-Dokument um und validiert es intern. Den Patienten entweder kombiniert als {"patient": <Patient.Read-JSON>, "immunizations": <searchset>} mitgeben oder als zusätzlichen Bundle-Eintrag ergänzen. Composition und SNOMED-Zwillingscodes (CVX-Crosswalk) werden synthetisiert. Keine Speicherung und kein Versand.',undefined,[],'same-origin'],
@@ -162,7 +162,7 @@
     vacdSendCase.target='same-origin';
     vacdSendCase.params=vacdSendCase.params.filter(param=>param.name!=='outbound_authorization');
     vacdSendCase.params[0].value='https://vaccination-demo.raly.ch/api/fhir';
-    const approvedUseCaseIds=new Set(['cda-convert','cda-source-validate','cda-validate','cda-bundle-validate','pmlc-generate','cda-import','emed-convert','emed-validate','emed-import','bundle-import','emed-qr-convert','emed-qr-validate','emed-qr-import','echosos-resolve','patient-everything','vacd-convert','vacd-validate','vacd-husky-validate','vacd-bundle-husky-validate','vacd-send','vacd-epic-convert','vacd-epic-immunization-convert']);
+    const approvedUseCaseIds=new Set(['cda-convert','cda-source-validate','cda-validate','cda-bundle-validate','pmlc-generate','cda-import','emed-convert','emed-validate','emed-import','bundle-import','emed-qr-convert','emed-qr-validate','emed-qr-import','echosos-resolve','emed-epic','patient-everything','vacd-convert','vacd-validate','vacd-husky-validate','vacd-bundle-husky-validate','vacd-send','vacd-epic-convert','vacd-epic-immunization-convert']);
     function visibleCases(){return cases.filter(item=>approvedUseCaseIds.has(item.id))}
     function current(){return visibleCases().find(item=>item.id===el.useCase.value)||visibleCases()[0]}
     function processingPath(item){
@@ -174,6 +174,7 @@
       if(item.id==='emed-qr-validate')return 'Middleware (QR-Dekodierung) → interner HAPI-Validator (keine Speicherung)';
       if(['cda-import','emed-qr-import'].includes(item.id))return 'Middleware → BridgeLink → HAPI';
       if(item.id==='emed-qr-convert')return 'Middleware (QR-Dekodierung und Konvertierung, kein HAPI-Write)';
+      if(item.id==='emed-epic')return 'Middleware (QR-Dekodierung → FHIR → EPIC CDA, kein HAPI-Write)';
       if(item.id==='vacd-send')return 'Middleware → konfiguriertes externes VACD-FHIR-Ziel';
       if(item.target==='fhir')return 'FHIR-Server direkt';
       if(['bundle-import','emed-import','echosos-resolve'].includes(item.id))return 'BridgeLink → Middleware → BridgeLink → HAPI';

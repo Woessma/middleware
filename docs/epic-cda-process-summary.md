@@ -77,6 +77,20 @@ werden nicht automatisch zusammengefuehrt.
 - PROC-EXP-06 in app/services/emediplan_service.py:
   - Schreibt klinische Notizen als entryRelationship/act Kommentar.
 
+Der Export loest Medication- und Practitioner-Referenzen auch ueber die
+`Bundle.entry.fullUrl` auf, wie sie das eMediplan-Collection-Bundle verwendet.
+Vorhandene Produktdetails erscheinen im Medikationstext. eMediplan-Messwerte
+und -Risikoangaben des Patienten erscheinen als narrative Abschnitte; sie
+werden nicht als strukturierte CDA-Entries ausgegeben. Angaben, die schon bei
+der FHIR-Erzeugung fehlen, koennen daraus nicht exportiert werden. Eine
+vollstaendige oder EPIC-profilkonforme Uebernahme ist nicht nachgewiesen.
+Medikamentencodes werden nur mit gueltiger oder bekannter `codeSystem`-OID
+strukturiert ausgegeben. Nicht zuordenbare Quellcodes bleiben mit ihrer
+Systemangabe im referenzierten Medikationstext; wenn kein strukturierter Code
+verfuegbar ist, wird `nullFlavor="UNK"` verwendet.
+Dies gilt auch fuer codierte Einnahmewege; nicht zuordenbare Codes bleiben
+im Medikationstext erhalten.
+
 ## 3.1) Sichtbarkeit von Compendium-Daten
 
 - `MedicationStatement` enthaelt Therapiekontext (Reason, Dosage, Effective Period), aber nicht die angereicherte Produktstruktur.
@@ -101,7 +115,7 @@ Nach Re-Import von app/tests/data/CDA-EPIC.xml und Export ueber
 - effectiveTime/low
 - doseQuantity
 - strukturierter Medikamentencode, sofern aus translation im Import verfuegbar
-- Pharmacode-Translation bei vorhandener Codierung
+- Pharmacode im Medikationstext, sofern kein zugeordnetes CDA-Code-System vorliegt
 - klinisch nutzbare Kommentar-Notizen
 
 ## 5) Restliche Abhaengigkeiten

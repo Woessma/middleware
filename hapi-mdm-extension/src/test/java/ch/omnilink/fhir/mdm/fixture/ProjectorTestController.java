@@ -25,6 +25,10 @@ import ch.omnilink.fhir.mdm.extension.PatientIdentifierProjector.Recovery;
 import ch.omnilink.fhir.mdm.extension.PatientProjectionWorker;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.UUID;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.hibernate.Session;
 import org.hl7.fhir.r4.model.Patient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -49,6 +53,7 @@ public class ProjectorTestController {
     private final IMdmControllerSvc controller;
     private final IMdmLinkSvc linkService;
     private final ObjectProvider<PatientProjectionWorker> worker;
+    private final CyclicBarrier parallelMergeBarrier = new CyclicBarrier(2);
 
     public ProjectorTestController(PatientIdentifierProjector projector, HapiTransactionService transactions,
             DaoRegistry registry, IMdmLinkUpdaterSvc updater, EntityManagerFactory factory,
@@ -176,7 +181,20 @@ public class ProjectorTestController {
     public void merge(@RequestBody MergeCommand command,
             @RequestParam(value = "manualPayload", defaultValue = "false") boolean manualPayload,
             @RequestParam(value = "failBeforeCommit", defaultValue = "false") boolean failBeforeCommit,
-            @RequestParam(value = "loseResponse", defaultValue = "false") boolean loseResponse) {
+            @RequestParam(value = "loseResponse", defaultValue = "false") boolean loseResponse,
+            @RequestParam(value = "parallelBarrier", defaultValue = "false") boolean parallelBarrier) {
+        if (parallelBarrier) {
+            try {
+                this.parallelMergeBarrier.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE, "Synthetic parallel merge barrier interrupted", e);
+            } catch (BrokenBarrierException | TimeoutException e) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE, "Synthetic parallel merge barrier failed", e);
+            }
+        }
         transactions.withSystemRequest().execute((TransactionCallback<Void>) status -> {
             Patient from = patients.readByPid(JpaPid.fromId(command.fromPid()));
             Patient to = patients.readByPid(JpaPid.fromId(command.toPid()));

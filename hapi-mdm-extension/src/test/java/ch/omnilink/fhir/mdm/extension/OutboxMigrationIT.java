@@ -96,6 +96,17 @@ class OutboxMigrationIT {
                 """);
     }
 
+    private void installReadyReader() throws Exception {
+        execute(connection, """
+                CREATE TABLE hfj_search(search_uuid text PRIMARY KEY, search_deleted boolean NOT NULL);
+                CREATE TABLE bt2_job_instance(
+                    id text PRIMARY KEY, definition_id text NOT NULL, report oid, report_vc text)
+                """);
+        install();
+        installReaderProtocol();
+        assertEquals("READY", value("SELECT omni_patient_projection_read_status()"));
+    }
+
     private void acknowledgeNextJob() throws Exception {
         UUID worker = UUID.randomUUID();
         connection.setAutoCommit(false);
@@ -333,6 +344,163 @@ class OutboxMigrationIT {
     }
 
     @Test
+    void unresolvedCaptureRemainsBlockedAfterCauseRemovalAndReconnect() throws Exception {
+        installReadyReader();
+        execute(connection, "INSERT INTO hfj_res_ver_prov(res_ver_pid,res_pid) VALUES(900001,999999)");
+        assertEquals("BLOCKED_UNRESOLVED_CAPTURE", value("SELECT omni_patient_projection_read_status()"));
+        execute(connection, "DELETE FROM hfj_res_ver_prov WHERE res_ver_pid=900001");
+        try (Connection reconnected = another()) {
+            assertEquals("BLOCKED_UNRESOLVED_CAPTURE",
+                    scalar(reconnected, "SELECT omni_patient_projection_read_status()"));
+            assertEquals("2", scalar(reconnected,
+                    "SELECT count(*) FROM omni_projection_event WHERE classification='unresolved'"));
+            assertThrows(SQLException.class, () -> scalar(reconnected,
+                    "SELECT * FROM omni_projection_claim('" + UUID.randomUUID() + "',30000)"));
+            assertThrows(SQLException.class, () -> execute(reconnected,
+                    "DELETE FROM omni_projection_event WHERE classification='unresolved'"));
+        }
+        assertEquals("BLOCKED_UNRESOLVED_CAPTURE", value("SELECT omni_patient_projection_read_status()"));
+    }
+
+    @Test
+    void exhaustedJobRemainsBlockedWithNewWorkAndReconnect() throws Exception {
+        installReadyReader();
+        execute(connection, "UPDATE hfj_resource SET res_ver=res_ver+1 WHERE res_id=" + patient);
+        UUID worker = UUID.randomUUID();
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            String event = value("SELECT event_id FROM omni_projection_claim('" + worker + "',30000)");
+            assertEquals(attempt == 5 ? "EXHAUSTED" : "RETRY_SCHEDULED",
+                    value("SELECT omni_projection_fail(" + event + ",'" + worker + "',"
+                            + attempt + ",'DB_RETRY',0)"));
+        }
+        execute(connection, "UPDATE hfj_resource SET res_ver=res_ver+1 WHERE res_id=" + patient);
+        try (Connection reconnected = another()) {
+            assertEquals("BLOCKED_RETRY_EXHAUSTED",
+                    scalar(reconnected, "SELECT omni_patient_projection_read_status()"));
+            assertEquals("1", scalar(reconnected,
+                    "SELECT count(*) FROM omni_projection_job WHERE state='exhausted' AND attempts=5"));
+            assertEquals("1", scalar(reconnected,
+                    "SELECT count(*) FROM omni_projection_job WHERE state='pending' AND attempts=0"));
+            assertEquals("0", scalar(reconnected, """
+                    SELECT count(*) FROM omni_projection_receipt r JOIN omni_projection_job j USING(event_id)
+                    WHERE j.state='exhausted'
+                    """));
+        }
+    }
+
+    @Test
+    void exhaustedJobWaitsFromFirstObservation() throws Exception {
+        installReadyReader();
+        execute(connection, migration("V004__exhausted_projection_retry.sql"));
+        execute(connection, "UPDATE hfj_resource SET res_ver=res_ver+1 WHERE res_id=" + patient);
+        UUID worker = UUID.randomUUID();
+        String event = null;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            event = value("SELECT event_id FROM omni_projection_claim('" + worker + "',30000)");
+            assertEquals(attempt == 5 ? "EXHAUSTED" : "RETRY_SCHEDULED",
+                    value("SELECT omni_projection_fail(" + event + ",'" + worker + "',"
+                            + attempt + ",'DB_RETRY',0)"));
+        }
+        assertEquals("false", value("SELECT omni_projection_rearm_exhausted()"));
+        assertEquals("BLOCKED_RETRY_EXHAUSTED", value("SELECT omni_patient_projection_read_status()"));
+        assertEquals("1", value("SELECT count(*) FROM omni_projection_retry_wait WHERE event_id=" + event));
+        assertEquals("0", value("SELECT count(*) FROM omni_projection_retry_audit"));
+        assertThrows(SQLException.class, () -> execute(connection, "DELETE FROM omni_projection_retry_wait"));
+    }
+
+    @Test
+    void exhaustedJobCanBeRearmedAfterCooldownWithImmutableAudit() throws Exception {
+        installReadyReader();
+        execute(connection, migration("V004__exhausted_projection_retry.sql"));
+        execute(connection, "UPDATE hfj_resource SET res_ver=res_ver+1 WHERE res_id=" + patient);
+        UUID worker = UUID.randomUUID();
+        String event = null;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            event = value("SELECT event_id FROM omni_projection_claim('" + worker + "',30000)");
+            assertEquals(attempt == 5 ? "EXHAUSTED" : "RETRY_SCHEDULED",
+                    value("SELECT omni_projection_fail(" + event + ",'" + worker + "',"
+                            + attempt + ",'DB_RETRY',0)"));
+        }
+        execute(connection, """
+                INSERT INTO omni_projection_retry_wait(event_id, previous_fence, first_seen_at)
+                SELECT event_id,fence,clock_timestamp()-interval '61 seconds'
+                FROM omni_projection_job WHERE state='exhausted'
+                """);
+        assertEquals("true", value("SELECT omni_projection_rearm_exhausted()"));
+        assertEquals("BLOCKED_PROJECTION_PENDING", value("SELECT omni_patient_projection_read_status()"));
+        assertEquals("1", value("SELECT count(*) FROM omni_projection_retry_audit WHERE event_id=" + event
+                + " AND previous_fence=5 AND previous_attempts=5 AND failure_code='DB_RETRY'"));
+        assertEquals("false", value("SELECT omni_projection_rearm_exhausted()"));
+        assertThrows(SQLException.class, () -> execute(connection, "DELETE FROM omni_projection_retry_audit"));
+        acknowledgeNextJob();
+        assertEquals("6", value("SELECT fence FROM omni_projection_job WHERE event_id=" + event));
+        assertEquals("1", value("SELECT count(*) FROM omni_projection_receipt WHERE event_id=" + event));
+        assertEquals("READY", value("SELECT omni_patient_projection_read_status()"));
+    }
+
+    @Test
+    void automaticRetryRefusesUnresolvedCaptureOrUnprotectedAudit() throws Exception {
+        installReadyReader();
+        execute(connection, migration("V004__exhausted_projection_retry.sql"));
+        execute(connection, "INSERT INTO hfj_res_ver_prov(res_ver_pid,res_pid) VALUES(900001,999999)");
+        assertEquals("false", value("SELECT omni_projection_rearm_exhausted()"));
+        assertEquals("BLOCKED_UNRESOLVED_CAPTURE", value("SELECT omni_patient_projection_read_status()"));
+        execute(connection, "ALTER TABLE omni_projection_retry_audit DISABLE TRIGGER omni_projection_immutable");
+        assertThrows(SQLException.class, () -> value("SELECT omni_projection_rearm_exhausted()"));
+        assertThrows(SQLException.class, () -> value("SELECT omni_patient_projection_read_status()"));
+    }
+
+    @Test
+    void automaticRetryRollsBackAndConcurrentOperatorsRearmOnlyOnce() throws Exception {
+        installReadyReader();
+        execute(connection, migration("V004__exhausted_projection_retry.sql"));
+        execute(connection, "UPDATE hfj_resource SET res_ver=res_ver+1 WHERE res_id=" + patient);
+        UUID worker = UUID.randomUUID();
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            String event = value("SELECT event_id FROM omni_projection_claim('" + worker + "',30000)");
+            value("SELECT omni_projection_fail(" + event + ",'" + worker + "',"
+                    + attempt + ",'DB_RETRY',0)");
+        }
+        execute(connection, """
+                INSERT INTO omni_projection_retry_wait(event_id, previous_fence, first_seen_at)
+                SELECT event_id,fence,clock_timestamp()-interval '61 seconds'
+                FROM omni_projection_job WHERE state='exhausted'
+                """);
+        connection.setAutoCommit(false);
+        try {
+            assertEquals("true", value("SELECT omni_projection_rearm_exhausted()"));
+            connection.rollback();
+        } finally {
+            connection.setAutoCommit(true);
+        }
+        assertEquals("0", value("SELECT count(*) FROM omni_projection_retry_audit"));
+        assertEquals("BLOCKED_RETRY_EXHAUSTED", value("SELECT omni_patient_projection_read_status()"));
+        var executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            var first = executor.submit(() -> {
+                try (Connection db = another()) {
+                    start.await();
+                    return scalar(db, "SELECT omni_projection_rearm_exhausted()");
+                }
+            });
+            var second = executor.submit(() -> {
+                try (Connection db = another()) {
+                    start.await();
+                    return scalar(db, "SELECT omni_projection_rearm_exhausted()");
+                }
+            });
+            start.countDown();
+            assertNotEquals(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
+            assertEquals("1", value("SELECT count(*) FROM omni_projection_retry_audit"));
+            assertEquals("1", value("SELECT count(*) FROM omni_projection_job WHERE state='retry' AND attempts=0"));
+            assertEquals("BLOCKED_PROJECTION_PENDING", value("SELECT omni_patient_projection_read_status()"));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void triggerTamperingAndTruncationFailClosed() throws Exception {
         install();
         assertThrows(SQLException.class, () -> execute(connection, "TRUNCATE hfj_res_ver"));
@@ -420,14 +588,7 @@ class OutboxMigrationIT {
 
     @Test
     void readerPublicationSerializesWritersAndInvalidatesSearches() throws Exception {
-        execute(connection, """
-                CREATE TABLE hfj_search(search_uuid text PRIMARY KEY, search_deleted boolean NOT NULL);
-                CREATE TABLE bt2_job_instance(
-                    id text PRIMARY KEY, definition_id text NOT NULL, report oid, report_vc text)
-                """);
-        install();
-        installReaderProtocol();
-        assertEquals("READY", value("SELECT omni_patient_projection_read_status()"));
+        installReadyReader();
         assertEquals("true", value("SELECT omni_projection_is_legacy_export_job('legacy-export')"));
         assertEquals("true", value("SELECT omni_projection_is_legacy_export_binary('legacy-binary')"));
         assertEquals("true", value("SELECT omni_projection_is_legacy_export_job('legacy-export-large')"));

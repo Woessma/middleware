@@ -4,6 +4,13 @@ This is a separately built HAPI 8.12.0 extension. The Python middleware image
 does not include or deploy it. Its Dockerfile uses the exact HAPI image digest
 currently running on `001-l-hlt01` and places the extension JAR in the
 `/app/extra-classes` directory read by HAPI's `PropertiesLauncher`.
+Loading the JAR alone does not register its Spring beans. Configure the HAPI
+starter with `HAPI_FHIR_CUSTOM_BEAN_PACKAGES=ch.omnilink.fhir.mdm.extension`
+and
+`HAPI_FHIR_CUSTOM_INTERCEPTOR_CLASSES=ch.omnilink.fhir.mdm.extension.PatientProjectionReadInterceptor`.
+Enable projection and the worker separately with
+`OMNILINK_MDM_PROJECTION_ENABLED=true` and
+`OMNILINK_MDM_PROJECTION_WORKER_ENABLED=true`.
 
 The extension contains a fail-closed read boundary, capture/projector migrations
 and an opt-in, bounded laboratory identifier projector:
@@ -43,11 +50,20 @@ and an opt-in, bounded laboratory identifier projector:
   SQL-level tests and `READY`-state HAPI tests cover publication, ordinary
   Patient reads, count/empty searches, history, follow-up pages, and rejection
   of legacy export/Binary URLs. A successful export/poll cycle and Binary
-  content download also pass in the isolated HAPI fixture. A paused real
+  content download also pass in the isolated HAPI fixture. After publishing a
+  newer projection generation, the old export poll, its Binary URL, and a
+  search continuation page are all rejected with HTTP 410. A paused real
   Patient read verifies that its request-level shared lock remains visible
-  after storage access and makes a competing writer wait. Generation changes
-  during asynchronous exports and other stale-reader/writer races remain
-  unvalidated.
+  after storage access and makes a competing writer wait. A generation change
+  is also initiated while an export is paused at resource inclusion; the
+  competing capture is serialized or changes the generation before the export
+  resumes, and the old export poll is rejected with HTTP 410 after drain.
+  Positive search-cache reuse is now confirmed in both the isolated HAPI
+  reader test and the live test environment: an identical synthetic Patient
+  search reused the same continuation URL, and its continuation returned
+  HTTP 200. After a synthetic update published a new generation, the old
+  continuation returned HTTP 410. The synthetic resources were removed and
+  `READY` was confirmed. Other stale-reader/writer races remain unvalidated.
 - In isolated HAPI, two Patients with the same synthetic EID were accepted
   under `BLOCKED_TEST` and produced two `mpi_link` rows. This covers one basic
   asynchronous MDM path, not retries or every MDM operation.
@@ -55,12 +71,19 @@ and an opt-in, bounded laboratory identifier projector:
 All migrations provide `omni_patient_projection_read_status()`. V001 and V002
 never report `READY`; V003 can report it only after a fully drained projection
 and matching published/current generations. No migration runs automatically
-when the JAR is loaded. V003 is still an unapproved laboratory protocol: the
-HTTP lock proof covers selected synchronous routes, not every HAPI-internal
-reader or the asynchronous export worker. Search-cache reuse and
-generation-changes during exports also need race tests.
+when the JAR is loaded. V003 was installed in the HAPI test environment on
+2026-11-30 after a verified isolated restore and a fully acknowledged queue.
+The test instance reported `READY` at generation `0/0`; metadata and an empty
+Patient count search passed a smoke check. This is not a production approval.
+The HTTP lock proof covers selected synchronous routes, not every
+HAPI-internal reader or all behavior of the asynchronous export worker. The
+isolated test covers one paused resource-inclusion race and rejects the stale
+export at polling; it does not prove every internal export path. Search-cache
+reuse is accepted for the tested identical Patient search in the isolated
+fixture and test environment; other stale-reader/writer races still need
+acceptance.
 
-## Reader publication (V003; not deployment-approved)
+## Reader publication (V003; test deployment only)
 
 Apply V003 only after V001/V002, with HAPI and all writers stopped, a verified
 backup, and no unresolved or unacknowledged projection work. It checks the
@@ -79,10 +102,15 @@ history, follow-up pages, rejection of legacy job/Binary URLs, and a successful
 export/poll/download cycle using HAPI's actual report JSON. It also pauses a
 Patient request after storage access, observes the shared lock on the request's
 dedicated database transaction, and confirms a competing writer times out on
-that lock. It does not validate generation changes during asynchronous export,
-all other read routes, or stale-reader/writer races. Do not apply V003 to the
-laboratory until these remaining gates and operational recovery exercises are
-complete.
+that lock. A separate export probe pauses a running job at resource inclusion,
+attempts a synthetic captured write, drains the new generation, and verifies
+that the old job cannot be polled as current. This covers one HAPI export race,
+not every internal export path. Positive search-cache reuse passed its
+isolated and live synthetic probes. All other read routes and further
+stale-reader/writer races remain open. These are mandatory post-deploy
+acceptance gates for the test environment. Do not promote the extension to
+production or enable production use until they and the operational recovery
+exercises are complete.
 
 For the development handover and the next work block, see
 [2026-11-27 handover](../docs/project-memory.md#tagesabschluss-2026-11-27-v003-leserprotokoll).
@@ -200,8 +228,8 @@ authorization. The test-only fixture exercises the trusted Java workflow.
 Before rollout, existing native identifiers require explicit classification,
 not blanket adoption. Unclassified native values can still be removed by
 HAPI. Deleting the last source may remove the orphan Golden; the policy does
-not resurrect deleted resources. History-rewrite, parallel merges and further
-failure/restart/restore acceptance remain outstanding.
+not resurrect deleted resources. Broader history-rewrite and parallel-merge
+topologies and further failure/restart/restore acceptance remain outstanding.
 
 **Golden merges:** With projection enabled, a primary decorator delegates to
 the pinned native `mdmGoldenResourceMergerSvc`. Patient merges require
@@ -235,15 +263,18 @@ now roll back both Golden snapshots/tags, all links (including pre-existing
 duplicates) and capture events together. A fresh retry succeeds. A simulated
 lost post-commit response retains the committed redirect; repeating that
 merge is rejected without changing versions or links. These selected probes
-are not parallel-merge, application-kill-during-merge, database-crash or
-restore acceptance. Do not retry an uncertain merge blindly.
+include a server-synchronized probe of two simultaneous merges into the same
+target; both redirects, MATCH links and projected identifiers are verified,
+with an atomic failed request retried after contention ends. This bounded case
+does not cover every merge topology, application-kill-during-merge,
+database-crash or restore acceptance. Do not retry an uncertain merge blindly.
 
 Concurrent HAPI link updates can also fail optimistic locking after waiting
 for projection; the isolated test verifies rollback and a fresh retry, not
 automatic production retries or atomicity of every MDM operation.
 
-Still outstanding: full reader/paging/cache/bulk coverage and publication
-boundary, parallel-merge and history-rewrite acceptance,
+Still outstanding: broader reader/paging/cache/bulk coverage and publication
+boundary, additional parallel-merge topologies and history-rewrite acceptance,
 inventory/scale checks, controlled manual-edit
 and exhausted/unresolved-job recovery operations, database crash/restore and
 rollout/rollback acceptance. Do not deploy this as an available
@@ -260,7 +291,8 @@ omnilink.mdm.projection.worker.enabled=true
 
 The worker flag defaults to false. Enabling it without the projector prevents
 startup; enabling it before V002 cannot consume capture-only job budgets.
-These settings are not applied to the running laboratory configuration here.
+The HAPI test deployment currently enables both settings; this is not a
+production approval.
 
 - Spring schedules one serial tick per second after the preceding tick
   finishes. Each tick claims at most one eligible job with a 30-second database
@@ -276,9 +308,10 @@ These settings are not applied to the running laboratory configuration here.
   retry delay. Claims retain the existing five-claim budget and increasing
   fences. Uncertain claim/recovery responses leave durable state in charge;
   abandoned leases are reclaimable after expiry, not overwritten.
-- Observed unresolved capture or exhausted work pauses dispatch for operator
-  review instead of consuming other job budgets. There is deliberately no
-  automatic exhaustion reset, journal deletion, or unresolved-event override.
+- With the deployed V001–V003 configuration, observed unresolved capture or
+  exhausted work pauses dispatch for operator review. There is no automatic
+  exhaustion reset, journal deletion, or unresolved-event override. The
+  separately gated V004 laboratory prototype below is not deployed.
 - Worker logs contain only fixed phases, event/fence/count metadata and
   exception class names, not exception messages or FHIR payloads/identifiers.
   `PatientProjectionWorker.state()` exposes an in-process heartbeat, phase and
@@ -290,6 +323,11 @@ These settings are not applied to the running laboratory configuration here.
   V003 publication is not yet a deployment approval. Full scans, coarse table
   locks, one job per tick and the fixed lease are laboratory bounds, not
   throughput, availability or total-job-duration approval.
+- A controlled live test-environment drill temporarily disabled the worker,
+  observed a pending job and fail-closed Patient read, then restored the
+  worker and confirmed `READY` at generation `35/35` with `178/178` jobs
+  acknowledged. This covers pending-queue recovery after a worker stop, not
+  manual handling of exhausted/unresolved jobs or database crash/restore.
 
 For operator diagnostics, use the migration schema and metadata-only queries:
 
@@ -298,11 +336,57 @@ SELECT omni_patient_projection_read_status();
 SELECT state, count(*), max(attempts) FROM omni_projection_job GROUP BY state;
 SELECT event_id, state, attempts, fence, failure_code, available_at, lease_until
 FROM omni_projection_job WHERE state <> 'acknowledged' ORDER BY event_id LIMIT 20;
+SELECT classification, count(*) FROM omni_projection_event GROUP BY classification;
 ```
 
 Stopping or losing HAPI can interrupt work; committed receipts remain
 authoritative and unacknowledged leases survive. Do not manually mark work
 acknowledged or clear exhaustion merely to obtain an available read status.
+
+For `BLOCKED_UNRESOLVED_CAPTURE` or `BLOCKED_RETRY_EXHAUSTED`, pause affected
+read/write workflows, preserve protected metadata-only diagnostics, and
+escalate. Do not change or delete events/receipts, reset jobs, or use the
+low-level claim function as a recovery tool: the worker checks exhaustion
+before claiming, but that low-level function does not independently enforce
+the global exhausted-job stop. Fixing an underlying cause or restarting a
+connection does not clear these durable blocks. There is currently no approved
+recovery mechanism for either case; a restore or repair plan requires isolated
+validation and separate operational approval. A status-query error is not
+`READY`.
+
+On 2026-12-01, two V003 migration tests confirmed the durable blocks after
+cause removal/reconnection or new pending work. Together with the existing
+reader publication and worker unit tests, 12 targeted tests passed. A
+separate synthetic HAPI probe reproduced a `READY` worker incorrectly reporting
+`CLAIM_OUTCOME_UNKNOWN`; the repository fix reached `READY`/`IDLE`, processed
+subsequent work and returned to `READY`/`IDLE`. That fix is not yet deployed
+and the full harness has not been rerun since it was added.
+
+### Experimental exhausted-job retry (V004)
+
+The repository contains an **undeployed, laboratory-only prototype** in
+`V004__exhausted_projection_retry.sql`. At least 60 seconds after first
+observing an exhausted job,
+an enabled worker can rearm one exhausted job at a time. An immutable audit
+records the old fence, attempt count and failure code; the fence is not reset.
+The job remains pending until normal full projection and receipt completion,
+and readers remain blocked in the meantime. Retries repeat without a total
+limit in this laboratory mode. Unresolved capture still blocks recovery.
+
+`omnilink.mdm.projection.lab-auto-retry.enabled` defaults to `false` and must
+only be enabled in an isolated laboratory after V004 installation. Never
+enable it against V001–V003 alone. The migration revokes public execute on the
+rearm function; if the migration owner and HAPI database role differ, the
+necessary explicit privileges must be reviewed before any deployment.
+V004 requires the V003 reader protocol, maintenance with writers stopped and
+a verified backup. It is not a production-ready recovery policy.
+
+Sixteen targeted tests passed, including rollback, concurrent rearm and audit
+protection. A separate low-memory synthetic HAPI probe confirmed that the
+disabled worker remains blocked and the enabled worker completes a full
+projection and returns to `READY`/`IDLE`. The harness now includes V004 and
+worker recovery assertions, but the complete harness has not yet been rerun.
+Automatic resolution of unresolved events is not implemented.
 
 ## Isolated integration tests
 
@@ -338,16 +422,24 @@ fixture package/settings in a deployment. The normal Dockerfile copies only
 the main extension JAR.
 
 The script removes its containers, network and build/JAR volumes on exit.
-Only the reusable Maven dependency cache `omni-hapi-mdm-test-m2` remains.
+It retains the reusable Maven dependency cache `omni-hapi-mdm-test-m2`.
+The local cache was deleted on 2026-12-01; the next harness run recreates it
+and must download the dependencies again.
 Maven dependency downloads use a separate build container with network access;
 the HAPI/database tests have no external network access.
 
-The latest complete run passed 76 tests without failures or skips: 51 migration,
-HAPI, policy, reconciler and worker tests, 21 projector/recovery/merge tests,
-three `READY`-state V003 HAPI tests, and one automatic-worker integration
-scenario. Generation changes during export, stale-reader/writer races, and
-full HAPI storage-transaction lock coverage remain outside the test coverage;
-see the V003 gates above.
+The latest complete harness run passed **80 tests without failures or skips**:
+51 migration, HAPI, policy, reconciler and worker tests, 23
+projector/recovery/merge tests, five `READY`-state V003 HAPI tests, and one
+automatic-worker integration scenario. An earlier full rerun ended with exit
+137 during `PatientIdentifierProjectorIT`; a later attempt exposed that HAPI
+startup could leave projection work pending before V003 reader tests. The
+harness now performs an explicit Claim/Apply drain after starting reader HAPI
+and requires `READY` before running them. The 80-test run includes the
+server-synchronized parallel-merge case, a history-version rewrite, orderly
+PostgreSQL restart and hard-interrupted worker recovery. Other active-export
+generation races, stale-reader/writer races, and full HAPI storage-transaction
+lock coverage remain outside the test coverage; see the V003 gates above.
 
 For an already prepared isolated fixture, the underlying Maven command is
 `mvn -Dtest=GoldenIdentifierReconcilerTest,GoldenManualIdentifierPolicyTest,PatientProjectionWorkerTest,OutboxMigrationIT,OutboxHapiIT test`
@@ -367,7 +459,9 @@ at deferred commit, lost-response replay, fence/lease rejection, source/link
 writer contention, bounded projector lock failure, receipt protection, no-op
 convergence, receipt-aware recovery across an in-flight commit, lost recovery
 responses, automatic crash recovery and retry-budget blocking, and continued
-reader blocking after drain. Merge tests cover normal/manual payloads,
+reader blocking after drain. A historical Patient-version row rewrite is
+captured without its payload and reprojects the current Golden without changing
+its version. Merge tests cover normal/manual payloads,
 confirmed-link reassignment, manual transfer, shared source provenance before
 and after unlink, rollback after native execution/deferred commit with and
 without duplicate-link deletion, fresh retry and a lost merge response.
@@ -379,7 +473,7 @@ batch/transaction response; the tests require those entries to contain no
 resource/count. This preserves native behavior: preceding writes can commit.
 An outer HTTP `200` is not proof that each embedded read succeeded.
 A hard-killed application worker is not a database-crash/full-restore,
-parallel-merge, history-rewrite, scale, paging, or bulk-export acceptance.
+broader parallel-merge, history-rewrite, scale, paging, or bulk-export acceptance.
 
 After isolated validation, HAPI configuration must set:
 

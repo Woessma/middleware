@@ -1,27 +1,492 @@
 # HAPI FHIR: Master Data Management (MDM)
 
-Stand: 2026-11-27 · HAPI FHIR 8.12.0 · Regelversion `ch-golden-v1`
+Stand: 2026-12-01 · HAPI FHIR 8.12.0 · Regelversion `ch-golden-v1`
 
 ## Aktueller Deploy-Status
 
+### Bereinigung der lokalen Datenbank-Dumps 2026-12-01
+
+Auf ausdrückliche Auswahl wurden die vier Dumps unter
+`/var/backups/hapi-fhir/` gelöscht: vor V003, vor der Neuprojektion, vor dem
+leeren Neuaufbau und vor der CH-Core-Installation. Dort verbleiben nur
+Konfigurations- und Protokollsicherungen, kein Datenbank-Dump. Alle vier
+Dumps entstanden vor dem späteren CDA-Import; eine Sicherung dieses
+Importstands ist dort nicht vorhanden. Sicherungen an anderen Orten,
+insbesondere auf dem PostgreSQL-Server, wurden nicht geprüft.
+
+### CDA-Import und MDM-Prüfung 2026-12-01
+
+Nach Wiederherstellung der ursprünglichen Middleware-Konfiguration wurde
+CDA-EPIC über den Testclient importiert. Die Antwort war ein
+`transaction-response` mit 56 Einträgen, alle Status 201. Im HAPI wurden
+anschliessend zwei Patients und die importierten klinischen Ressourcen
+festgestellt. Eine lesende MDM-Prüfung bestätigte einen Source Patient,
+einen Golden Patient und genau einen `MATCH`-Link zwischen beiden. Alle drei
+Identifier des Source Patient waren auch im Golden Patient vorhanden. Die
+Patientensuche antwortete HTTP 200; Jobs, Receipts und Generation wurden
+hierbei nicht unabhängig in der Datenbank geprüft.
+
+Der Import verwendete nicht den zuvor getesteten isolierten LAB-Pfad:
+Der konfigurierte Gateway zeigte auf `api.omnilink.ch`; CDA-Rohdaten und
+Bearer-Token wurden über diesen externen Weg geleitet. Auch `tx.fhir.ch` war
+als externer Terminologiedienst konfiguriert. Ob und welche CDA-bezogenen
+Terminologie-Lookups tatsächlich übertragen wurden, ist nicht einzeln durch
+Logs belegt. Der Vorfall erfordert eine datenschutzrechtliche Prüfung; keine
+Tokenwerte oder Patientendaten sind hier dokumentiert. Ein weiterer Import
+darf nicht ohne erneute Absicherung des gesamten Datenwegs erfolgen.
+
+Die lokale Referenzkorrektur war beim Import nicht deployt; die nachfolgend
+beschriebenen Validierungszahlen gelten für die separate lokale Vorbereitung,
+nicht als Nachweis der Validierung des tatsächlich importierten Bundles.
+V004 und der lokale Worker-Fix sind weiterhin nicht deployt.
+
+### CH-Core-Profile im Test-HAPI 2026-12-01
+
+Die Test-Compose-Konfiguration installiert CH Core `6.0.0` und CH Term
+`3.3.0` beim HAPI-Start im Modus `STORE_AND_INSTALL`. Die frühere
+FHIR-Server-Git-Konfiguration verwendete CH Term `3.4.0`; das Manifest von
+CH Core `6.0.0` deklariert dagegen `3.3.x`. Weitere dort konfigurierte IGs
+wurden für diesen CDA-Test nicht übernommen.
+
+Vor der Umstellung wurde die laufende Datenbank root-geschützt gesichert und
+isoliert wiederhergestellt. Auf der Wiederherstellung mit demselben HAPI-Image
+und V003 bestanden die Paketinstallation, die Prüfung der zehn für CDA-EPIC
+deklarierten CH-Core-Profile und eine synthetische `Bundle/$validate`-Probe.
+Dabei wurden keine Patienten angelegt. Eine für CH Core zusätzlich benötigte,
+bereits im Repository vorhandene Definition
+`iso21090-codedString|5.3.0-ballot-tc1` wurde über die FHIR-API ergänzt.
+Sie ist als FHIR-Ressource in der Datenbank persistent, wird aber durch die
+Compose-Paketkonfiguration nicht automatisch in einer neuen leeren Datenbank
+angelegt.
+
+Nach dem Neustart waren die zehn Profile und die HL7-Definition im Live-HAPI
+abrufbar; die synthetische Bundle-Prüfung lieferte zwei Warnungen, keine
+Fehler. MDM meldete `READY`, Generation `0/0`, keine offenen Jobs oder
+unaufgelösten Events; Patientenzahl `0`. Der tatsächliche CDA-Import und seine
+vollständige Terminologiekonformität wurden damit noch nicht abgenommen.
+
+Die spätere vollständige `/cda/prepare`-Probe mit CDA-EPIC im separaten
+Middleware-Prozess erzeugte ein Transaction-Bundle mit 56 Einträgen.
+`Bundle/$validate` antwortete HTTP 200 mit 182 Warnungen und 28 Informationen,
+ohne Fehler. Alle 22 lokalen Terminologie-Lookups scheiterten mit HTTP 404
+(neun SNOMED, 13 LOINC). 50 Warnungen betrafen nach automatischer
+Stichwortklassifizierung Terminologie, 109 Referenzen und 23 andere Themen.
+Dies ist keine bestätigte Terminologie- oder Referenzkonformität. Die
+Middleware-Probe erlaubte nur lokale HAPI-Verbindungen und lesende bzw.
+validierende Operationen; sie prüfte weder Keycloak-Authentifizierung noch
+die Netzisolierung des HAPI-Prozesses. Es wurde nichts importiert.
+
+Die 109 Referenzwarnungen wurden auf relative interne Referenzen zurückgeführt,
+deren Ziel-Einträge abweichende UUID-`fullUrl`-Werte haben. Eine reine
+In-Memory-Probe, die diese Referenzen auf die jeweiligen `fullUrl`-Werte
+umschrieb, beseitigte alle 109 Warnungen bei erneuter FHIR-Validierung; es
+blieben 73 Warnungen und 28 Informationen, ohne Fehler. Die Referenzkorrektur
+wurde anschliessend im lokalen Arbeitsstand umgesetzt und mit demselben
+Ergebnis erneut anhand von CDA-EPIC geprüft; sie ist noch nicht deployt. Eine
+spätere Wiederholung lieferte einmal HTTP 422 wegen eines FHIR-Fehlers trotz
+HTTP 200 von `Bundle/$validate`; der Fehler wurde nicht klassifiziert. Fünf
+anschliessende unabhängige Vorbereitungen liefen mit je 73 Warnungen ohne
+FHIR-Fehler durch. Sieben weitere lokale Vorbereitungen lieferten dasselbe
+Ergebnis; die Ursache des einmaligen Fehlers bleibt offen. Eine
+Transaktionsprüfung mit der Referenzkorrektur steht noch aus. Von den übrigen Warnungen betreffen
+17 fehlende Observation-Performer, fünf fehlende Observation-Zeitangaben und
+eine fehlende XHTML-Sprachangabe. SNOMED und LOINC wurden im lokalen
+CodeSystem-Register nicht gefunden; synthetische Lookups lieferten ebenfalls
+404. Im konfigurierten Modus `report` meldet die separate
+Terminologieprüfung deshalb `issues`, blockiert den Import aber nicht; die
+abschliessende FHIR-Medikationsvalidierung bleibt davon unabhängig
+verpflichtend. Unter den 73 FHIR-Warnungen sind 43 Meldungen zu unbekannten
+Werten bzw. Systemen, darunter 13 mit LOINC-Bezug. Die vollständige
+Terminologieprüfung bleibt offen.
+
+Das lokale Verzeichnis `app/terminology` enthält kleine Python-Mappings, aber
+keine vollständigen SNOMED- oder LOINC-CodeSysteme für den HAPI-Validator.
+Ein datensparsamer Vergleich der CDA-Quellcodierungen ergab 17 von 40
+verschiedenen LOINC-Codes und zwei von 16 verschiedenen SNOMED-Codes in
+diesen Mappings. Ein Treffer ist keine autoritative Codevalidierung; die
+Quellzählung ist nicht identisch mit der Zahl der Bundle-Lookups.
+Der konfigurierte Terminologiedienst `tx.fhir.ch` löst in diesem LAB auf eine
+globale Adresse auf und ist daher kein lokal isolierter Dienst. Mit zwei
+öffentlichen synthetischen Testcodes antworteten die LOINC- und
+SNOMED-Lookups jeweils mit HTTP 200; es wurden keine CDA-Daten übertragen.
+Ein direkter CDA-Aufruf würde jedoch dokumentbezogene Codes an diesen
+externen Dienst senden und ist für den lokal abgesicherten Test nicht
+freigegeben. Die öffentlich abgefragten CodeSystem-Ressourcen des Dienstes
+für LOINC und SNOMED haben `content=not-present`; sie allein stellen somit
+keine lokal importierbaren vollständigen Codebestände bereit.
+
+Die lokal erreichbare BridgeLink-Route `/v1/cda/import` beantwortete einen
+synthetischen CORS-Preflight mit 204, eine unbekannte Route mit 404 und einen
+unauthentifizierten Import mit 401. Dies bestätigt die Route, aber nicht die
+aktive Channel-Revision oder deren vollständige Fehlerbehandlung. Der
+laufende Middleware-Import zeigt weiterhin auf das externe Gateway; für echte
+Daten ist der lokale End-to-End-Weg noch nicht abgesichert.
+
+Ein temporärer LAB-Weg mit intern isolierter Middleware, lokalem HAPI und
+lokalem BridgeLink wurde mit einem angemeldeten Testclient geprüft. Eine
+synthetische, fehlerhafte CDA-Anfrage lieferte HTTP 400 aus `/cda/prepare`;
+die Patientenzahl blieb null. Die ursprüngliche Middleware-Konfiguration und
+Netzanbindung wurden danach wiederhergestellt, der Test-Relay entfernt. Ein
+gültiger Import und der HAPI-Schreibpfad wurden durch diese Probe nicht
+geprüft; der spätere Import ist oben dokumentiert.
+
+Bei der Paketinstallation scheiterten 46 HAPI-ValueSet-Vorberechnungsjobs,
+davon 45 mit `HSEARCH800001` während der Initialisierung. Im HAPI-Status
+stehen 90 Terminologieeinträge weiterhin auf `EXPANSION_IN_PROGRESS` und
+einer auf `FAILED_TO_EXPAND`; dies ist unabhängig von der MDM-Queue. Die
+Terminologie-Vorberechnung und eine sichere Wiederanlaufmöglichkeit sind noch
+offen. Ein gezielter Versuch mit HAPIs `$invalidate-expansion` auf einer
+isolierten Wiederherstellung erreichte innerhalb von drei Minuten keinen
+abschliessenden Erfolgsstatus; er wurde nicht live wiederholt. Dort wurde
+ausserdem eine Expansion wegen eines nicht vorhandenen SNOMED-CodeSystems
+abgewiesen. Der erfolgreiche synthetische Bundle-Test ist kein Nachweis einer
+vollständigen Terminologieverfügbarkeit.
+
+Der frühere Datenbank-Dump vor CH Core wurde bei der oben dokumentierten
+Bereinigung gelöscht; die zugehörige Compose-Sicherung liegt weiterhin im
+geschützten Verzeichnis. Ein Rollback
+der Compose-Konfiguration allein entfernt bereits installierte FHIR-Ressourcen
+nicht. Vor dem späteren Husky-Neustart war der Host-Swap nahezu voll; die
+Probe ist kein Lasttest.
+
+### Leerer Test-HAPI-Neuaufbau 2026-12-01
+
+Auf ausdrückliche Freigabe wurde der bestehende Test-HAPI-Endpunkt auf eine
+neu angelegte, leere PostgreSQL-Datenbank umgestellt. Die vorherige Datenbank
+enthielt 1.000 aktive FHIR-Ressourcen, darunter vier Patients; sie wurde nach
+erfolgreicher Prüfung des Neuaufbaus entfernt. Andere Datenbanken auf demselben
+Server blieben unverändert. Die früheren Inventar- und Generationszahlen in
+diesem Dokument beschreiben den alten Datenbankstand.
+
+Vor dem Wechsel wurde ein root-geschützter Custom-Format-Dump erstellt und in
+einer separaten netzwerklosen PostgreSQL-Instanz erfolgreich wiederhergestellt.
+Dieser Dump mit den früheren Testdaten wurde bei der oben dokumentierten
+Bereinigung gelöscht. Die privaten Nachweise und die
+vorherige Compose-/Datasource-Konfiguration liegen im selben geschützten
+Backup-Verzeichnis. Die alte Datenbank ist gelöscht: Die alte Konfiguration
+allein ist daher kein Rollback; ein anderer geeigneter Datenbank-Dump wurde
+nicht nachgewiesen.
+
+Der Neuaufbau erfolgte mit dem bisherigen HAPI-Image und V001–V003. Ein
+isolierter Start aus einer leeren Datenbank bestand zuvor einen synthetischen
+Patient-/Golden-Workflow mit quittierter Projektion. Live meldete V003
+anschliessend `READY`, Generation `0/0`, ein Bootstrap-Job und ein Receipt,
+keine offenen Jobs oder unaufgelösten Events und null Patients. Die drei
+vorhandenen Subscriptions werden von HAPI beim Start angelegt. Der lokale
+Worker-Fix und V004 sind nicht deployt; die offenen Recovery- und
+Produktionsfreigabe-Gates bleiben bestehen.
+
+Dies ist der Neuaufbau des bestehenden Docker-Testsystems, noch nicht die
+Rocky-Linux-/Podman-/Ansible-Zielumgebung.
+
+### Recovery-Proben 2026-12-01
+
+Für erschöpfte Jobs liegt ein **noch nicht deployter Labor-Prototyp** in
+V004 vor. Mindestens 60 Sekunden nach dem ersten Erkennen kann der Worker einen
+erschöpften Job erneut einreihen; frühere Versuche, Fence und Fehlercode werden
+in einem geschützten Audit festgehalten. Der Fence bleibt monoton, und bis
+zur erfolgreichen vollständigen Projektion und Quittierung bleibt der Reader
+blockiert. Die Option `omnilink.mdm.projection.lab-auto-retry.enabled` ist
+standardmässig aus. Bei unaufgelösten Ereignissen erfolgt kein Retry.
+
+Isolierte Tests mit synthetischen Daten bestätigten Cooldown, Audit,
+Rollback, konkurrierende Wiederanläufe sowie den tatsächlichen Worker:
+Ohne Option blieb der Job gesperrt, mit Option erreichte er nach erneuter
+Projektion und Receipt wieder `READY`/`IDLE`. **16 gezielte Tests bestanden**;
+der erweiterte vollständige Harness wurde noch nicht ausgeführt. V004 ist
+nicht installiert und keine Produktionsfreigabe. Bei Installation durch eine
+andere Rolle als den HAPI-Datenbankbenutzer müssen die erforderlichen
+Funktions- und Tabellenrechte ausdrücklich geprüft werden.
+
+Zwei zusätzliche PostgreSQL-Integrationstests mit V001–V003 und synthetischen
+Daten bestätigen: Ein unaufgelöstes Capture bleibt auch nach Entfernen des
+auslösenden synthetischen Zustands und neuer Verbindung blockiert. Ein
+erschöpfter Job blockiert auch bei neuer ausstehender Arbeit und nach erneuter
+Verbindung. Dazu bestanden neun Worker-Unit-Tests und der bestehende
+Reader-Publikationstest: **12 Tests, 0 Fehler, 0 Skips**. Dies belegt die
+Sperre, nicht deren sichere Aufhebung.
+
+Dabei wurde ein separater Worker-Statusfehler reproduziert: Bei `READY`
+meldete der Worker fälschlich `CLAIM_OUTCOME_UNKNOWN`. Die Korrektur im
+Repository behandelt `READY` als leere, laufbereite Queue. Isoliert mit
+synthetischem HAPI/PostgreSQL erreichte der Worker `READY`/`IDLE`, verarbeitete
+danach neue Arbeit und kehrte zu `READY`/`IDLE` zurück. Die Korrektur ist
+**noch nicht im Test-HAPI deployt**; der vollständige Harness wurde nach
+dieser Änderung nicht erneut ausgeführt.
+
+#### Vorgehen bei erschöpfter oder unaufgelöster Arbeit
+
+1. Betroffene Patient-Lese- und Schreibprozesse anhalten und den Vorfall
+   eskalieren. Ein Statusfehler oder eine fehlgeschlagene Statusabfrage gilt
+   nicht als `READY`. Keine ungeprüften Wiederholungen bei unklarem Commit.
+2. Status, Jobzustände und Eventklassifikation ausschliesslich lesend
+   diagnostizieren; dafür die Abfragen in
+   [README](../hapi-mdm-extension/README.md#automatic-laboratory-worker)
+   verwenden. Diagnoseausgaben geschützt behandeln und keine FHIR-Payloads,
+   Identifier oder Zugangsdaten in Tickets oder Logs übernehmen.
+3. Ursache untersuchen und im isolierten System nachstellen. Weder Jobs
+   manuell zurücksetzen oder quittieren noch Events/Receipts verändern oder
+   löschen. Auch die direkte Claim-Funktion ist kein Recovery-Verfahren:
+   Der Worker hält bei Erschöpfung an, die niedrige Claim-Funktion allein
+   erzwingt diese globale Sperre nicht.
+4. Für beide Zustände gibt es derzeit **kein abgenommenes Verfahren**, das
+   die bestehende Queue sicher wieder freigibt. Der V004-Labor-Prototyp für
+   erschöpfte Jobs ist nicht deployt; für unaufgelöste Ereignisse gibt es noch
+   keinen automatischen Auflösungsmechanismus. Fehlerbehebung oder Neustart
+   allein genügt nicht. Eine Wiederherstellung benötigt einen gesondert
+   entwickelten und isoliert geprüften Plan, inklusive Datenstand,
+   zwischenzeitlicher Writes und Auswirkungen auf Backups. Ein Restore in
+   die laufende Datenbank erfordert separate Freigabe und Wartungsfenster.
+5. Erst nach geprüfter Wiederherstellung Status `READY`, quittierte Jobs,
+   Receipts, Generation und geschützte Lesewege erneut prüfen. Bis dahin
+   keine Freigabe oder Umgehung der Lesesperre.
+
+**Projektziel:** V003 kontrolliert in die HAPI-Testumgebung deployen und dort
+die Leser-, Betriebs- und Rollback-Proben abschliessen. Das ist keine
+Produktionsfreigabe.
+
 V003 und die HTTP-Lesergrenze sind im isolierten HAPI-8.12-Harness geprüft;
-der vollständige Lauf bestand mit 77 Tests ohne Fehler oder Skips. Der
+der zuletzt vollständige Lauf bestand mit 80 Tests ohne Fehler oder Skips. Der
 HTTP-Patient-Read hält den PostgreSQL-Shared-Lock bis zum Antwortende und
-blockiert damit einen konkurrierenden Writer. Das belegt noch nicht alle
-internen HAPI-Leser oder asynchronen Export-Rennen.
+blockiert damit einen konkurrierenden Writer. Nach Veröffentlichung einer
+neuen Projektion werden ein älterer Export-Poll, dessen Binary-URL und eine
+alte Such-Folgeseite im Harness mit HTTP 410 abgewiesen. Zusätzlich wird ein
+Export bei der Ressourceneinbeziehung pausiert, während ein synthetischer
+Capture ausgelöst wird; nach dem Drain wird sein Poll mit HTTP 410 abgewiesen.
+Das belegt noch nicht alle internen HAPI-Leser oder sämtliche Exportpfade.
 
-**Nicht deployt:** V003 wurde weder im Labor installiert noch dort ein
-Bestandsabgleich, Backup, Compose-Umbau oder Rollback ausgeführt. Die
-Leserfreigabe bleibt gesperrt. Ab Montag, 2026-11-30, sind realistisch etwa
-3–5 fokussierte Arbeitstage für die offenen Engineering- und Betriebsproben
-einzuplanen; ein verfügbares Wartungs-/Restore-Fenster kann die Kalenderzeit
-verlängern. Das ist eine Grobschätzung, keine Deployment-Zusage.
+**Aktueller Stand:** V003 ist am 2026-11-30 in die HAPI-Testumgebung
+deployt. HAPI läuft mit dem gepinnten Extension-Image
+`hapi-mdm-projection:test-cache-reuse-20261130`; Compose registriert die
+Extension-Pakete und den Reader-Interceptor und aktiviert Projektion sowie
+Worker explizit. Die Datenbank liegt extern auf PostgreSQL.
 
-Nächste Blöcke: Export-Generationswechsel und weitere HAPI-Leser-/Writer-
-Rennen prüfen; Middleware-/BridgeLink-Mehrfachabfragen gegen partielle
-OperationOutcomes absichern; danach Merge-/Abbruch-/History-Proben,
-Alt-Identifier-Inventar sowie Labor-Backup, Restore und Rollback abnehmen.
-Freigabe erst nach erfolgreicher Prüfung dieser Gates.
+Die Cache-Probe zeigte die Ursache der fehlenden Wiederverwendung:
+`PatientProjectionReadInterceptor.beforeCachedSearch` gab nach der
+`READY`-Prüfung `false` zurück. HAPI 8.12 interpretiert das als Verbot, den
+Cache überhaupt zu prüfen. Der Hook gibt jetzt nach erfolgreicher
+`READY`-Prüfung `true` zurück; V003-Generationsinvalidierung und
+Reader-/Writer-Locks bleiben erhalten. Der gezielte isolierte
+`PatientProjectionReaderV003IT`-Cache-Test und die Liveprobe in der
+Testumgebung bestanden: dieselbe synthetische Patientensuche lieferte dieselbe
+Fortsetzungs-URL, die Folgeseite zunächst HTTP 200. Nach einem synthetischen
+Patient-Update und dem Drain auf die neue Generation wurde dieselbe alte
+Folgeseite mit HTTP 410 abgewiesen. Die synthetischen Testpatienten wurden
+gelöscht und `READY` danach bestätigt.
+
+Ein früherer Wiederholungslauf wurde unter Host-Speicherdruck mit Exit 137
+während `PatientIdentifierProjectorIT` beendet. Ein späterer Gesamtlauf zeigte,
+dass der Reader-Harness nach dem V003-HAPI-Start noch Projektionen drainieren
+muss; der erste Versuch startete die Reader-Tests deshalb in
+`BLOCKED_PROJECTION_PENDING`. Der Harness führt nun vor den Reader-Tests einen
+expliziten Claim/Apply-Drain bis `READY` aus und bricht bei anderen
+Blockiergründen sichtbar ab.
+
+Der korrigierte vollständige Harness bestand am 2026-11-30 **80 Tests ohne
+Fehler oder Skips**: 51 Migrations-, HAPI-, Policy-, Reconciler- und
+Worker-Tests, 23 Projektor-/Merge-/Recovery-Tests, fünf V003-Reader-Tests und
+ein automatisches Worker-Crash-Recovery-Szenario. Darin enthalten sind die
+serverseitig synchronisierte Parallel-Merge-Probe, die History-Rewrite-Probe,
+PostgreSQL-Neustart und der harte Abbruch/Wiederanlauf des automatischen
+Workers. Danach wurde der Test-HAPI wieder gestartet; Metadaten und
+Patient-Count antworteten auf Port 8090 mit HTTP 200.
+
+Am 2026-11-30 wurde ein root-geschützter Custom-Format-Dump erstellt:
+`/var/backups/hapi-fhir/fhir-before-v003-20261130.dump` (21,930,104 Bytes,
+Modus `0600`, SHA-256
+`30852dd07f2c198718dd3f40b3ef5355d09cd9f0e9aa705981c44a85562045b5`).
+Der Dump wurde erfolgreich in einer isolierten, netzwerklosen PostgreSQL-
+16.15-Instanz wiederhergestellt (60 öffentliche Tabellen, 78 MB). Dies
+verifiziert Backup und Restore in eine separate Datenbank, nicht das
+Zurückspielen über die aktuelle Testdatenbank. Der Dump wurde später bei der
+oben dokumentierten Bereinigung gelöscht.
+
+Die ursprünglichen Runtime-Dateien sind root-geschützt unter
+`/var/backups/hapi-fhir/compose-before-mdm-20261130.yml` und
+`/var/backups/hapi-fhir/application-before-mdm-20261130.yaml` gesichert.
+Vor dem Cache-Fix-Imagewechsel wurde die aktuelle Compose-Datei zusätzlich
+root-geschützt unter
+`/var/backups/hapi-fhir/compose-before-cache-reuse-20261130.yml` gesichert.
+
+V001, V002 und V003 wurden im Schema `public` transaktional installiert.
+Beim initialen Deploy quittierte der Worker 13 Events mit 13 Receipts;
+V003 meldete `READY`, Generation `0/0`. Nach der Cache-Liveprobe wurden die
+synthetischen Schreib-/Löschereignisse ebenfalls drainiert. Metadaten und eine
+durch den Reader-Interceptor geschützte leere Patient-Suche lieferten nach
+dem neuen Image HTTP 200. Ein Restore in die laufende Testdatenbank wurde
+nicht ausgeführt.
+
+### Read-only Inventar 2026-11-30
+
+Eine read-only SQL-Transaktion gegen die Testdatenbank meldete um 11:40 UTC
+`READY`, Generation `34/34`, 177 Patient-Events und 177 quittierte Jobs;
+unaufgelöste Events sowie offene oder erschöpfte Jobs gab es nicht. Gezählt
+wurden 24 aktive Patient-Ressourcen, 12 aktive Golden-Patienten mit bestätigtem
+Link, 14 bestätigte `mpi_link`-Zeilen und keine Legacy-Exportjobs. Die
+Datenbankgrösse betrug 92,650,519 Bytes; `hfj_res_ver` 44,417,024 Bytes,
+`hfj_resource` 811,008 Bytes, `mpi_link` 122,880 Bytes,
+`omni_projection_event` 114,688 Bytes und `omni_projection_job` 98,304 Bytes.
+Eine ergänzende Tokenindex-Aggregation fand 24 Identifier-Zeilen bei 15 von
+24 aktiven Patients: 4 Zeilen passten zur AHVN13-Matchregel; die EPIC- und
+LUKS-MDM-Matchregeln hatten je 0 Treffer. Von den übrigen 20 Zeilen wurden
+2 dem EPIC-CDA-Quellsystem (auch für den `LUKS_TEST`-Technikmarker verwendet)
+und 2 dem lokalen VACD-Zielkennungssystem zugeordnet. Die übrigen 16 Zeilen
+verteilen sich auf 4 in lokalen Regeln, Code oder Fixtures nicht gefundene
+Systeme (10 Zeilen in einem System, je 2 in drei weiteren); fehlende Systeme
+und Werte: 0. Es wurden keine FHIR-Ressourceninhalte, Identifierwerte oder
+System-URIs ausgegeben. Für die vier unbekannten Systeme fehlt weiterhin die
+Quellsystem-Zuordnung. Die read-only Aufnahmen selbst veränderten die
+Datenbank nicht.
+
+Für die manuelle Klassifikation steht `/oid-assignment.html` bereit. Die Seite
+verwendet denselben Keycloak-PKCE-Login wie der EchoSOS-Testclient. Die neue
+Redirect-URI `https://middleware.local.omnilink.ch/oid-assignment.html` muss
+im Keycloak-Client `app-omnilink-cardtest` freigeschaltet sein. Nach dem Login
+verarbeitet die Seite ein lokal ausgewähltes Aggregat-JSON ausschliesslich im
+Browser. Ein `name`-Feld im Inventar ist optional und wird als Bezeichnung
+vorausgefüllt; leere Namen können in der Seite manuell ergänzt werden. Einträge
+können dort erstellt, eingeordnet, korrigiert und als JSON oder Python-Snippet für
+`IDENTIFIER_SYSTEM_TO_NAME` in `app/terminology/oid.py` exportiert werden.
+Es gibt keine zentrale Schreib-API; weder Serverdateien noch Python-Dateien
+werden zur Laufzeit geändert.
+Am 2026-11-30 wurde das Middleware-Image für die Zuordnungsseite und später
+erneut für den eMediplan-CDA-Teststand gebaut; der Container wurde jeweils
+gezielt ohne Abhängigkeiten neu erstellt. Das vorherige Image des letzten
+Wechsels ist lokal unter `python-middleware-middleware:pre-epic-cda-20261130`
+als Rollback-Ziel gesichert. Smoke-Tests der `/oid-assignment.html`- und
+`/keycloak-auth.js`-Routen lieferten nach dem ersten Wechsel HTTP 200.
+Die Freischaltung der Redirect-URI und ein vollständiger Keycloak-Login sind
+noch nicht bestätigt.
+
+### Identifier-Neuprojektion im Test-HAPI 2026-12-01
+
+Vor dem Eingriff wurde eine root-geschützte Datenbanksicherung erstellt und in
+einem netzwerklosen PostgreSQL-Container wiederhergestellt: 69 Tabellen,
+`READY`, keine offenen Jobs oder unaufgelösten Events. Backup und privater
+Nachweis liegen unter `/var/backups/hapi-fhir/`; die laufende Datenbank wurde
+nicht aus dem Backup wiederhergestellt.
+
+Im bestätigten Writer-Wartungsfenster löste eine einzelne transaktional
+abgesicherte No-op-Änderung an aktiven Patient-Metadaten Event 289 aus. Der
+Worker prüfte den vollständigen unterstützten Patient- und MATCH-Link-Bestand
+und quittierte das Event: zwei Golden Patients, null Golden-Updates. Danach
+meldete V003 `READY`, Generation `52/52`, 289 quittierte Jobs und 289 Receipts,
+keine offenen Jobs und keine unaufgelösten Events. Ein separater read-only
+Abgleich über bestätigte aktive Links und FHIR-Reads bestätigte die
+Identifier-Projektion für zwei Golden Patients und zwei Quellen, darunter drei
+verwaltete Identifier; die Generation blieb währenddessen unverändert.
+
+Dies betrifft nur die Patient-Identifier-Projektion, nicht sämtliche
+klinischen FHIR-Ressourcen. Der Lauf löst keine bereits unaufgelösten Events
+auf; deren sichere automatische Recovery und die Abnahme des lokalen V004-
+Prototyps bleiben offen. Es ist keine Produktionsfreigabe.
+
+### Speichergrenze im Test-HAPI 2026-12-01
+
+Eine isolierte Kopie der geprüften Sicherung bestand mit `-Xmx768m` und einem
+Containerlimit von 1.280 MiB einen Patient-Read, einen synthetischen
+Patient-Write und die anschliessende MDM-Projektion bis `READY`. Wegen knappen
+Hostspeichers wurde das laufende HAPI während der erfolgreichen Probe im
+vereinbarten Wartungsfenster angehalten.
+
+Im laufenden Test-HAPI ist der Java-Heap nun auf 768 MiB und der Container
+auf 1.536 MiB begrenzt; das Container-Swaplimit entspricht dem Speicherlimit.
+Die zusätzliche Reserve gegenüber der Probe wurde gewählt, weil HAPI nach dem
+Start bereits rund 1.193 MiB benötigte. Bei der damaligen Prüfung vor dem
+Datenbank-Neuaufbau lieferten Metadata und geschützte Patient-Suche HTTP 200;
+MDM meldete `READY` und Generation `52/52`, ohne offene Jobs. Dies ist ein
+gezielter Funktionstest, kein Lasttest; Container-OOM und
+Speicherauslastung müssen weiter beobachtet werden. Die frühere Compose-Datei
+ist root-geschützt unter `/var/backups/hapi-fhir/compose-before-memory-20261201.yml`
+gesichert; ein Rollback erfordert ihre Wiederherstellung und eine erneute
+Rekreation des HAPI-Containers.
+
+Der Host-Swap blieb nahezu voll. Da ein vollständiges Auslagern zurück in den
+RAM die verfügbare Reserve stark reduzieren würde, wurde kein `swapoff`
+durchgeführt. Es wurden keine anderen Dienste angehalten.
+
+### Operator-Recovery-Drill 2026-11-30
+
+Für den kontrollierten Test wurde der Worker per temporärer Compose-
+Überschreibung deaktiviert und HAPI neu gestartet. Eine getestete No-op-
+Änderung (`res_ver=res_ver`) an einer bestehenden aktiven Patient-Metadatenzeile
+erzeugte ein einzelnes pending Outbox-Event; der Status wurde
+`BLOCKED_PROJECTION_PENDING` und ein Patient-Read antwortete mit HTTP 503.
+Danach wurde die unveränderte Compose-Konfiguration mit aktiviertem Worker
+wiederhergestellt. Der Job wurde quittiert, V003 meldete `READY` bei Generation
+`35/35`, alle `178/178` Events/Jobs waren quittiert, die Anzahl aktiver
+Patient-Ressourcen blieb bei 24 und der Patient-Read antwortete wieder mit
+HTTP 200. Es wurden keine FHIR-Ressourcen angelegt oder gelöscht und kein
+FHIR-Payload geändert: Das Receipt meldete 0 Golden-Updates bei 12 geprüften
+Goldens. Das unveränderliche Event/Receipt bleibt erwartungsgemäss im Journal.
+Die temporäre Compose-Überschreibung wurde entfernt.
+
+Der Drill belegt die Wiederaufnahme einer pending Queue nach einem
+Worker-Stopp, nicht die manuelle Behandlung von erschöpften/unaufgelösten
+Jobs oder einen Datenbank-Crash-/Restore. Der harte Worker-Abbruch und
+PostgreSQL-Neustart wurden separat im isolierten synthetischen Harness geprüft.
+
+Der Testdeploy ist keine Produktionsfreigabe. Weitere HAPI-Leser-/Writer-
+Rennen, breitere Merge-Topologien und History-Rewrite-Fälle, Identifier-
+Inventar, Behandlung erschöpfter/unaufgelöster Jobs sowie ein Rollback-Restore
+in die laufende Testdatenbank bleiben als Testumgebungs-Abnahme offen. Bis zu
+deren Abschluss keine Produktionsfreigabe oder Produktionsübernahme.
+
+EchoSOS-Suchantworten und `$everything`-Bundles weisen jetzt eingebettete
+`OperationOutcome`s, ungültige Such-Bundles und unvollständige Suchseiten
+zurück. BridgeLink prüft HAPIs `transaction-response`/`batch-response` auch
+bei HTTP 2xx auf fehlgeschlagene Einträge und liefert bei unbekanntem
+Commit-Status HTTP 502 mit ausdrücklichem Hinweis, nicht automatisch zu
+wiederholen. PMLC und `fhir_mdm_service` wurden auf ihre vorhandene
+Fail-closed-Validierung je Antwort geprüft. Ein gemeinsamer
+Generationsbezug über mehrere HTTP-Aufrufe ist damit nicht bewiesen.
+
+Nächster Block: weitere HAPI-Leser-/Writer-Rennen,
+Generationenkonsistenz, Merge-/Abbruch-/History-Proben sowie
+Quellsystem-Zuordnung der vier unbekannten Identifier-Systeme und
+erschöpfte/unaufgelöste Job-Recovery in der Testumgebung abnehmen. Der
+pending-Queue-Recovery-Drill ist erledigt; ein Rollback-Restore in die laufende
+Datenbank wurde nicht ausgeführt.
+
+### Wiedereinstiegsplan nach Tagesabschluss 2026-11-30
+
+1. **Zustand erneut read-only prüfen:** HAPI-Erreichbarkeit, Projektionsstatus
+   und Generation, offene/erschöpfte Jobs und unaufgelöste Events. Die Zahlen
+   der Inventur und des Recovery-Drills sind Zeitaufnahmen, keine laufende
+   Zustandsüberwachung.
+2. **Identifier klassifizieren:** Redirect-URI und Keycloak-Login prüfen,
+   privates Inventar in der Seite bearbeiten und die vier Quellsysteme
+   fachlich bestätigen lassen. Erst bestätigte Zuordnungen in
+   `IDENTIFIER_SYSTEM_TO_NAME` übernehmen und testen; keine Patientendaten,
+   Identifierwerte oder das private Inventar ins Repository aufnehmen.
+3. **Betriebsfälle abnehmen:** Behandlung erschöpfter Jobs und unaufgelöster
+   Events zuerst isoliert mit synthetischen Daten üben und ein eindeutiges
+   Operator-Verfahren dokumentieren. Keine Sperren durch Löschen, Überschreiben
+   oder unbegründetes Quittieren umgehen.
+4. **Konsistenz erweitern:** weitere HAPI-Leser-/Writer- und Export-Rennen
+   sowie zusammengesetzte Middleware-Abfragen auf Generationskonsistenz
+   prüfen; zusätzliche Merge-Topologien, Abbruch während Merge und History-
+   Rewrite-Fälle abnehmen.
+5. **Rollback und Freigabe:** aktuellen Backup-/Restore-Nachweis und
+   Rollback-Schritte vor einer weiteren Änderung erneut prüfen. Ein Restore
+   über die laufende Testdatenbank braucht eine separate ausdrückliche
+   Freigabe, ein Wartungsfenster und Writer-Stopp. Ergebnisse und verbleibende
+   Risiken dokumentieren; Produktionsfreigabe bleibt eine eigene Entscheidung.
+
+### Fortschritt 2026-11-30: HTTP-200-Teilantworten
+
+- EchoSOS lehnt HTTP-200-`OperationOutcome`s, Outcome-Einträge,
+  ungültige Such-Bundles und Suchseiten mit nicht geladener Folgeseite ab.
+  Beim `$everything`-Chart werden Outcome-Einträge und unvollständige
+  Seiten nicht als vollständige Patientendaten ausgeliefert.
+- BridgeLink validiert erfolgreiche HAPI-Transaktions-/Batch-Antworten
+  einschliesslich Status und Outcomes je Eintrag. Fehlerhafte oder nicht
+  eindeutig bestätigte Antworten ergeben HTTP 502; die Antwort behauptet
+  keinen sicheren Rollback und rät von automatischem Retry ab.
+- Regressionstestlauf: **89 Python-Tests** für EchoSOS, PMLC und
+  `fhir_mdm_service` sowie **26 BridgeLink-Tests** bestanden. Ein
+  requestübergreifender Generations-Snapshot bleibt offen. Kein Deploy oder
+  Laborzugriff.
 
 ## Betrieb
 
@@ -229,8 +694,13 @@ Golden-Snapshots samt Tags, sämtliche Links und Capture-Ereignisse gemeinsam
 zurück, auch bei vorhandenen Duplikat-Links. Ein frischer Versuch gelingt.
 Bei absichtlich verlorener Antwort nach erfolgreichem Commit bleibt der
 Redirect bestehen; eine blinde Wiederholung wird ohne weitere Datenänderung
-abgewiesen. Parallelitätsfälle, Abbruch während eines Merges, History-Rewrite
-und echte Datenbank-/Restore-Fehler benötigen weiterhin eigene Abnahmen.
+abgewiesen. Eine serverseitig synchronisierte Probe zweier gleichzeitiger
+Merges in dasselbe Golden bestand; bei einem atomar fehlgeschlagenen Request
+gelang der Retry nach Abschluss der Konkurrenz. Eine Änderung an einer
+historischen Patient-Version wurde ebenfalls als Metadaten-Event erfasst und
+ohne Payload-Erfassung auf den aktuellen Golden-Zustand angewendet. Weitere
+Merge-Topologien, History-Rewrite-Pfade, Abbruch während eines Merges und
+echte Datenbank-/Restore-Fehler benötigen weiterhin eigene Abnahmen.
 
 Der REST-Leseschutz prüft bekannte Patient-Leseoperationen zusätzlich vor
 der Handler-Ausführung. Damit liefern auch leere Suchen und reine Zählabfragen
@@ -261,12 +731,13 @@ laufenden Exports, weitere interne HAPI-Leser und zusammengesetzte
 Middleware-Abfragen bleiben offen. Im Labor gibt es weiterhin kein `READY`.
 
 Insbesondere sind ausstehende oder fehlgeschlagene Projektionen nicht als
-aktuell auszugeben. Operative Freigabe und Behandlung erschöpfter/
-unaufgelöster Jobs, tatsächlich ausgeführter Labor-Bestandsabgleich,
-vollständige Leserabdeckung samt Veröffentlichungsgrenze,
-Merge-Parallelitätsabnahme sowie Restore-/Deployment-Rollback fehlen
-weiterhin. **Die Identifier-Übernahme ist nicht im Labor deployt oder zum
-produktiven Lesen freigegeben.**
+aktuell auszugeben. V003 ist inzwischen ausschliesslich in der HAPI-
+Testumgebung deployt und `READY`; das ist keine Produktionsfreigabe.
+Operative Freigabe und Behandlung erschöpfter/unaufgelöster Jobs, tatsächlich
+ausgeführter Labor-Bestandsabgleich, vollständige Leserabdeckung samt
+Veröffentlichungsgrenze, weitere Merge- und History-Rewrite-Pfade sowie
+Restore-/Deployment-Rollback fehlen weiterhin. **Die Identifier-Übernahme
+ist nicht für produktives Lesen freigegeben.**
 
 Arbeitsstand und nächste Schritte für den 2026-11-27:
 [Tagesabschluss und Wiedereinstieg](project-memory.md#tagesabschluss-2026-11-27-v003-leserprotokoll).
