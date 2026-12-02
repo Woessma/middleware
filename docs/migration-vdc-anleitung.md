@@ -38,6 +38,9 @@ Diagramm: `docs/diagrams/mpi-zielarchitektur.svg`.
 4. Site-to-Site-VPN für Kundensysteme (OpenVPN; IPsec nur wenn nötig).
 5. Zugriff auf die Repos: Middleware (`middleware.git`), BridgeLink-
    Channel Rev. 117 (`bridgelink/api_route_dispatcher.xml`).
+6. **Deploy-Paket im Repo:** `deploy/` enthält die validierten Vorlagen
+   für alle folgenden Phasen (SQL, Podman-Quadlets, `mdm-rules.json`,
+   Seed-Skript); Details in `deploy/README.md`.
 
 ## 3. Phase 1 — Datenbanken (Daten-VM)
 
@@ -45,25 +48,22 @@ Diagramm: `docs/diagrams/mpi-zielarchitektur.svg`.
    Netz erreichbar.
 2. Datenbanken und **getrennte Rollen ohne Superuser** anlegen
    (im LAB laufen beide DBs noch unter dem Superuser `fhir` —
-   nicht übernehmen).
+   nicht übernehmen). Vorlage: `deploy/db/01_roles_databases.sql`
+   (Rollen `fhir_clin`/`fhir_mpi`, DBs `omni_fhir`/`omni_mpi`,
+   PUBLIC-CONNECT entzogen); Passwörter aus Bitwarden.
 3. Backup einrichten: täglich, GPG-verschlüsselt auf Infomaniak Swiss
    Backup, 14 Tage, inklusive Dumps **beider** Datenbanken.
    **Wichtig:** `omni_mpi` ist backup-pflichtig — manuelle
    Review-Entscheide (`MATCH`/`MANUAL`) existieren nur dort und sind
    nicht aus dem klinischen Bestand reproduzierbar.
 
-```sql
-CREATE ROLE fhir_clin LOGIN PASSWORD '...';
-CREATE ROLE fhir_mpi  LOGIN PASSWORD '...';
-CREATE DATABASE omni_fhir OWNER fhir_clin;
-CREATE DATABASE omni_mpi  OWNER fhir_mpi;
-```
-
 ## 4. Phase 2 — FHIR-Server-VM und MPI-VM
 
 Beide VMs betreiben HAPI FHIR als Podman-Container (systemd-Unit aus
-Ansible). Vorlagen sind die LAB-Konfigurationen unter
-`/opt/docker/hapi-fhir/` und `/opt/docker/hapi-mpi/`.
+Ansible). Fertige Quadlet-Vorlagen: `deploy/hapi-fhir/hapi-fhir.container`
+und `deploy/hapi-mpi/hapi-mpi.container` (inklusive
+`application.yaml.example` je Server); sie entsprechen 1:1 den erprobten
+LAB-Konfigurationen.
 
 **FHIR-Server-VM (klinisch):**
 
@@ -72,12 +72,10 @@ Ansible). Vorlagen sind die LAB-Konfigurationen unter
 2. Implementation Guides: CH Core 6.0.0 und CH Term 3.3.0 im Modus
    `STORE_AND_INSTALL`.
 3. **Seeding (zwingend, Teil des Ansible-Playbooks):** Nach jedem
-   leeren Aufbau die Definition
-   `iso21090-codedString|5.3.0-ballot-tc1` per
-   `PUT {fhir-base}/StructureDefinition/iso21090-codedString` mit dem
-   Body aus
-   `husky-validator/src/main/resources/definitions/iso21090-codedString.json`
-   einspielen, sonst scheitern CDA-Importe mit HTTP 422
+   leeren Aufbau `deploy/seed/seed-iso21090.sh <fhir-base-url>`
+   ausführen (idempotent, mit Verifikation). Es spielt
+   `iso21090-codedString|5.3.0-ballot-tc1` ein; ohne diese Definition
+   scheitern CDA-Importe mit HTTP 422
    (`SLICING_CANNOT_BE_EVALUATED`).
 4. Bekanntes Verhalten: ValueSet-Vorberechnungsjobs scheitern mit
    `HSEARCH800001` (Hibernate Search aus); kein Blocker.
@@ -85,8 +83,8 @@ Ansible). Vorlagen sind die LAB-Konfigurationen unter
 **MPI-VM:**
 
 1. HAPI mit `mdm_enabled: true` und den Regeln `ch-golden-v1`
-   (`mdm-rules.json` aus dem LAB/Ansible); keine IGs, keine
-   Projektions-Extension.
+   (versioniert unter `deploy/hapi-mpi/mdm-rules.json`); keine IGs,
+   keine Projektions-Extension.
 2. `application.yaml` mit Datasource `omni_mpi` (Rolle `fhir_mpi`).
 3. **Netzwerk: Der MPI ist ausschliesslich aus dem Applikations-Netz
    erreichbar** (Middleware, Integration Engine). Kein Routing über
@@ -94,9 +92,8 @@ Ansible). Vorlagen sind die LAB-Konfigurationen unter
 
 ## 5. Phase 3 — Middleware-VM
 
-1. Repo klonen, Image bauen (Podman statt Docker Compose; die
-   Container-Definition aus `docker-compose.yml` als Quadlet/Unit
-   abbilden).
+1. Repo klonen, Image bauen; Container-Definition als Podman-Quadlet
+   aus der Vorlage `deploy/middleware/middleware.container`.
 2. Konfiguration: `.env.example` nach `.env` kopieren und setzen —
    mindestens:
    - `FHIR_BASE` → interner Hostname des klinischen FHIR-Servers
