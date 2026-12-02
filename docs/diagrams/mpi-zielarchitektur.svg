@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="980" viewBox="0 0 1480 980" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#44546a"/>
+    </marker>
+    <marker id="arrowg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+  </defs>
+
+  <rect width="1480" height="980" fill="#f6f8fb"/>
+  <text x="740" y="42" text-anchor="middle" font-size="26" font-weight="bold" fill="#172033">OmniLink: LAB heute  →  Zielarchitektur vDC (Management Summary)</text>
+  <text x="740" y="68" text-anchor="middle" font-size="14" fill="#5b6b82">MPI-Trennung vom 02.12.2026 — das LAB validiert den Kandidaten «HAPI FHIR MDM als MPI» (Ersatz für JeMPI)</text>
+
+  <!-- ================= LAB SPALTE ================= -->
+  <rect x="40" y="95" width="620" height="760" rx="14" fill="#ffffff" stroke="#d6dce5" stroke-width="2"/>
+  <text x="350" y="128" text-anchor="middle" font-size="19" font-weight="bold" fill="#172033">LAB heute — ein Host, Docker Compose</text>
+
+  <!-- Cloudflare/Gateway -->
+  <rect x="90" y="150" width="520" height="56" rx="8" fill="#fde9e7" stroke="#b3261e"/>
+  <text x="350" y="173" text-anchor="middle" font-size="14" font-weight="bold" fill="#7a1a14">Cloudflare → api.omnilink.ch</text>
+  <text x="350" y="192" text-anchor="middle" font-size="12" fill="#7a1a14">entfällt im Ziel: TLS endet künftig auf eigenem Reverse Proxy</text>
+
+  <!-- BridgeLink -->
+  <rect x="90" y="226" width="520" height="56" rx="8" fill="#e8eefc" stroke="#1458d6"/>
+  <text x="350" y="249" text-anchor="middle" font-size="14" font-weight="bold" fill="#0d3a8f">BridgeLink :8443 — api_route_dispatcher Rev. 117</text>
+  <text x="350" y="268" text-anchor="middle" font-size="12" fill="#0d3a8f">JWT-Auth, Routing, HAPI-Response-Validierung</text>
+
+  <!-- Middleware -->
+  <rect x="90" y="302" width="520" height="66" rx="8" fill="#e8eefc" stroke="#1458d6"/>
+  <text x="350" y="326" text-anchor="middle" font-size="14" font-weight="bold" fill="#0d3a8f">Python-Middleware :8000</text>
+  <text x="350" y="344" text-anchor="middle" font-size="12" fill="#0d3a8f">prepare-Endpunkte · MDM-Vorprüfung · Demografie-Feed</text>
+  <text x="350" y="360" text-anchor="middle" font-size="12" fill="#0d3a8f">/mdm-review.html (POSSIBLE_MATCH-Klärung, Backfill)</text>
+
+  <!-- hapi-fhir -->
+  <rect x="90" y="412" width="245" height="108" rx="8" fill="#e6f4ea" stroke="#2e7d32"/>
+  <text x="212" y="436" text-anchor="middle" font-size="14" font-weight="bold" fill="#1b5e20">hapi-fhir :8090</text>
+  <text x="212" y="455" text-anchor="middle" font-size="12" fill="#1b5e20">klinischer FHIR-Server</text>
+  <text x="212" y="472" text-anchor="middle" font-size="12" fill="#1b5e20">MDM aus · CH Core 6.0.0</text>
+  <text x="212" y="489" text-anchor="middle" font-size="12" fill="#1b5e20">klinische Daten,</text>
+  <text x="212" y="505" text-anchor="middle" font-size="12" fill="#1b5e20">lokale Patient-IDs</text>
+
+  <!-- hapi-mpi -->
+  <rect x="365" y="412" width="245" height="108" rx="8" fill="#fff4e0" stroke="#b26a00"/>
+  <text x="487" y="436" text-anchor="middle" font-size="14" font-weight="bold" fill="#7a4a00">hapi-mpi :8091</text>
+  <text x="487" y="455" text-anchor="middle" font-size="12" fill="#7a4a00">MPI · MDM ch-golden-v1</text>
+  <text x="487" y="472" text-anchor="middle" font-size="12" fill="#7a4a00">nur Demografie, Identifier,</text>
+  <text x="487" y="489" text-anchor="middle" font-size="12" fill="#7a4a00">Golden Records + Links</text>
+  <text x="487" y="505" text-anchor="middle" font-size="12" fill="#7a4a00">nie öffentlich erreichbar</text>
+
+  <!-- PostgreSQL -->
+  <rect x="90" y="560" width="520" height="70" rx="8" fill="#eceff4" stroke="#44546a"/>
+  <text x="350" y="585" text-anchor="middle" font-size="14" font-weight="bold" fill="#2b3a52">PostgreSQL — postgres.local:5433</text>
+  <text x="212" y="608" text-anchor="middle" font-size="12.5" fill="#2b3a52">omni_fhir_lab</text>
+  <text x="487" y="608" text-anchor="middle" font-size="12.5" fill="#2b3a52">omni_mpi_lab ⚠ backup-pflichtig</text>
+  <line x1="350" y1="592" x2="350" y2="622" stroke="#aeb8c7"/>
+
+  <!-- LAB Fluss-Pfeile -->
+  <line x1="350" y1="206" x2="350" y2="224" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="350" y1="282" x2="350" y2="300" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="212" y1="368" x2="212" y2="410" stroke="#2e7d32" stroke-width="2" marker-end="url(#arrowg)"/>
+  <text x="200" y="392" text-anchor="end" font-size="11.5" fill="#2e7d32">Transaction-Write</text>
+  <line x1="487" y1="368" x2="487" y2="410" stroke="#b26a00" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="500" y="384" font-size="11.5" fill="#7a4a00">$mdm-match · Feed</text>
+  <text x="500" y="399" font-size="11.5" fill="#7a4a00">$mdm-update-link</text>
+  <line x1="212" y1="520" x2="212" y2="558" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="487" y1="520" x2="487" y2="558" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- LAB Hinweise -->
+  <rect x="90" y="660" width="520" height="170" rx="8" fill="#fbfcfe" stroke="#d6dce5"/>
+  <text x="110" y="686" font-size="13" font-weight="bold" fill="#172033">Im LAB belegt (02.12.2026):</text>
+  <text x="110" y="708" font-size="12.5" fill="#44546a">• Zwei Quellen → 1 klinischer Patient, Golden + MATCH-Links im MPI</text>
+  <text x="110" y="728" font-size="12.5" fill="#44546a">• CDA-Echtimport + Re-Import idempotent, 0 Dubletten</text>
+  <text x="110" y="748" font-size="12.5" fill="#44546a">• Review-Workflow: POSSIBLE_MATCH → MATCH/MANUAL</text>
+  <text x="110" y="768" font-size="12.5" fill="#44546a">• Bestandsabgleich (Backfill) klinisch → MPI</text>
+  <text x="110" y="796" font-size="12.5" font-weight="bold" fill="#b3261e">⚠ Handgriff: iso21090-codedString nach jedem Neuaufbau</text>
+  <text x="110" y="814" font-size="12.5" fill="#b3261e">   einspielen → gehört ins Ansible-Seeding</text>
+
+  <!-- ================= MAPPING-PFEILE ================= -->
+  <g stroke="#8a97ab" stroke-width="2.5" stroke-dasharray="8 6">
+    <line x1="660" y1="254" x2="818" y2="254" marker-end="url(#arrow)"/>
+    <line x1="660" y1="335" x2="818" y2="335" marker-end="url(#arrow)"/>
+    <line x1="660" y1="466" x2="818" y2="466" marker-end="url(#arrow)"/>
+    <line x1="660" y1="595" x2="818" y2="595" marker-end="url(#arrow)"/>
+  </g>
+  <text x="739" y="240" text-anchor="middle" font-size="12" fill="#5b6b82">1:1-Mapping</text>
+
+  <!-- ================= ZIEL SPALTE ================= -->
+  <rect x="820" y="95" width="620" height="760" rx="14" fill="#ffffff" stroke="#d6dce5" stroke-width="2"/>
+  <text x="1130" y="128" text-anchor="middle" font-size="19" font-weight="bold" fill="#172033">Zielarchitektur — vDC bei Infomaniak, je VM</text>
+  <text x="1130" y="148" text-anchor="middle" font-size="12.5" fill="#5b6b82">Rocky Linux 10 gehärtet · Podman + systemd · Ansible (LFOps)</text>
+
+  <!-- Eingang -->
+  <rect x="870" y="162" width="520" height="56" rx="8" fill="#e6f4ea" stroke="#2e7d32"/>
+  <text x="1130" y="185" text-anchor="middle" font-size="14" font-weight="bold" fill="#1b5e20">Firewall + Reverse Proxy (Apache httpd)</text>
+  <text x="1130" y="204" text-anchor="middle" font-size="12" fill="#1b5e20">eigene TLS-Terminierung in der Schweiz · VPN für Admins/Kunden</text>
+
+  <!-- Integration Engine -->
+  <rect x="870" y="238" width="520" height="50" rx="8" fill="#e8eefc" stroke="#1458d6"/>
+  <text x="1130" y="259" text-anchor="middle" font-size="14" font-weight="bold" fill="#0d3a8f">Integration Engine VM — BridgeLink / OIE prüfen</text>
+  <text x="1130" y="278" text-anchor="middle" font-size="12" fill="#0d3a8f">Channel Rev. 117 aus dem Repo portierbar (Mirth-Basis)</text>
+
+  <!-- Middleware VM -->
+  <rect x="870" y="308" width="520" height="50" rx="8" fill="#e8eefc" stroke="#1458d6"/>
+  <text x="1130" y="329" text-anchor="middle" font-size="14" font-weight="bold" fill="#0d3a8f">Middleware VM — Python-Middleware (übernommen)</text>
+  <text x="1130" y="348" text-anchor="middle" font-size="12" fill="#0d3a8f">Konfiguration bleibt env-basiert: FHIR_BASE · MDM_BASE</text>
+
+  <!-- FHIR + MPI VMs -->
+  <rect x="870" y="412" width="245" height="108" rx="8" fill="#e6f4ea" stroke="#2e7d32"/>
+  <text x="992" y="436" text-anchor="middle" font-size="14" font-weight="bold" fill="#1b5e20">FHIR-Server VM</text>
+  <text x="992" y="455" text-anchor="middle" font-size="12" fill="#1b5e20">HAPI FHIR (übernommen)</text>
+  <text x="992" y="472" text-anchor="middle" font-size="12" fill="#1b5e20">klinisches Repository</text>
+  <text x="992" y="493" text-anchor="middle" font-size="12" fill="#1b5e20">= hapi-fhir aus dem LAB</text>
+
+  <rect x="1145" y="412" width="245" height="108" rx="8" fill="#fff4e0" stroke="#b26a00"/>
+  <text x="1267" y="436" text-anchor="middle" font-size="14" font-weight="bold" fill="#7a4a00">MPI VM</text>
+  <text x="1267" y="455" text-anchor="middle" font-size="12" fill="#7a4a00">Kandidat: HAPI FHIR MDM</text>
+  <text x="1267" y="472" text-anchor="middle" font-size="12" fill="#7a4a00">(JeMPI-Ersatz, im LAB belegt)</text>
+  <text x="1267" y="493" text-anchor="middle" font-size="12" fill="#7a4a00">nur intern erreichbar</text>
+
+  <!-- DB VM -->
+  <rect x="870" y="560" width="520" height="70" rx="8" fill="#eceff4" stroke="#44546a"/>
+  <text x="1130" y="585" text-anchor="middle" font-size="14" font-weight="bold" fill="#2b3a52">Daten-VM — PostgreSQL</text>
+  <text x="1130" y="608" text-anchor="middle" font-size="12.5" fill="#2b3a52">getrennte DBs + je Service eigene Rolle (kein Superuser)</text>
+
+  <!-- Ziel Fluss-Pfeile -->
+  <line x1="1130" y1="218" x2="1130" y2="236" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="1130" y1="288" x2="1130" y2="306" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="992" y1="358" x2="992" y2="410" stroke="#2e7d32" stroke-width="2" marker-end="url(#arrowg)"/>
+  <line x1="1267" y1="358" x2="1267" y2="410" stroke="#b26a00" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="992" y1="520" x2="992" y2="558" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="1267" y1="520" x2="1267" y2="558" stroke="#44546a" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Infrastruktur & Backup -->
+  <rect x="870" y="660" width="520" height="80" rx="8" fill="#fbfcfe" stroke="#d6dce5"/>
+  <text x="890" y="686" font-size="13" font-weight="bold" fill="#172033">Infrastruktur-VMs:</text>
+  <text x="890" y="708" font-size="12.5" fill="#44546a">Keycloak · FreeIPA · DNS/NTP · Bitwarden · Icinga · Graylog</text>
+  <text x="890" y="728" font-size="12.5" fill="#44546a">Keycloak-Redirects pro Umgebung (Review-UI, Testseiten)</text>
+
+  <rect x="870" y="755" width="520" height="75" rx="8" fill="#fbfcfe" stroke="#d6dce5"/>
+  <text x="890" y="781" font-size="13" font-weight="bold" fill="#172033">Backup (Infomaniak Swiss Backup, GPG):</text>
+  <text x="890" y="803" font-size="12.5" fill="#b3261e">⚠ MPI-DB einschliessen — manuelle MATCH/MANUAL-Entscheide</text>
+  <text x="890" y="821" font-size="12.5" fill="#b3261e">   existieren nur dort und sind nicht reproduzierbar</text>
+
+  <!-- Pfeilspitzen (explizit, rendererfest) -->
+  <g>
+    <polygon points="345,216 355,216 350,225" fill="#44546a"/>
+    <polygon points="345,292 355,292 350,301" fill="#44546a"/>
+    <polygon points="207,402 217,402 212,411" fill="#2e7d32"/>
+    <polygon points="482,402 492,402 487,411" fill="#b26a00"/>
+    <polygon points="207,550 217,550 212,559" fill="#44546a"/>
+    <polygon points="482,550 492,550 487,559" fill="#44546a"/>
+    <polygon points="1125,228 1135,228 1130,237" fill="#44546a"/>
+    <polygon points="1125,298 1135,298 1130,307" fill="#44546a"/>
+    <polygon points="987,402 997,402 992,411" fill="#2e7d32"/>
+    <polygon points="1262,402 1272,402 1267,411" fill="#b26a00"/>
+    <polygon points="987,550 997,550 992,559" fill="#44546a"/>
+    <polygon points="1262,550 1272,550 1267,559" fill="#44546a"/>
+    <polygon points="810,249 810,259 819,254" fill="#8a97ab"/>
+    <polygon points="810,330 810,340 819,335" fill="#8a97ab"/>
+    <polygon points="810,461 810,471 819,466" fill="#8a97ab"/>
+    <polygon points="810,590 810,600 819,595" fill="#8a97ab"/>
+  </g>
+
+  <!-- Fusszeile -->
+  <text x="740" y="905" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#172033">Datenfluss (beide Welten): Client → Gateway/Proxy → Integration Engine → Middleware → klinischer FHIR-Server · Identität über MPI</text>
+  <text x="740" y="930" text-anchor="middle" font-size="12.5" fill="#5b6b82">Klinische Referenzen zeigen nur auf klinische IDs (kein Golden-Rewriting) · MPI: G-001 → A/4711, B/9988, INTERN/42</text>
+  <text x="740" y="955" text-anchor="middle" font-size="11.5" fill="#8a97ab">Stand 02.12.2026 · Quellen: docs/hapi-mdm.md, docs/architecture.md, omnilink-management-summary (3).pdf</text>
+</svg>
