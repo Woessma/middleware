@@ -6,12 +6,14 @@ from services.fhir_mdm_service import (
     FhirMdmMatchConflictError,
     MATCH_GRADE_URL,
     MDM_RECORD_STATUS_SYSTEM,
+    feed_mdm_demographics,
     find_confirmed_patient_source_ids,
     find_linked_golden_id,
     find_mdm_match,
     find_mdm_matches,
     make_mdm_same_patient_matcher,
     reconcile_mdm_resources,
+    resolve_mdm_clinical_match,
 )
 
 
@@ -179,9 +181,10 @@ class FhirMdmServiceTests(unittest.TestCase):
         with self.assertRaises(FhirMdmLookupError):
             find_mdm_match({"resourceType": "Patient"})
 
-    @patch("services.fhir_mdm_service.find_mdm_match")
-    def test_reconcile_removes_matched_entries_and_rewrites_references(self, find_match):
-        find_match.return_value = {"resourceType": "Patient", "id": "golden-1"}
+    @patch("services.fhir_mdm_service.feed_mdm_demographics")
+    @patch("services.fhir_mdm_service.resolve_mdm_clinical_match")
+    def test_reconcile_removes_matched_entries_and_rewrites_references(self, resolve, feed):
+        resolve.return_value = {"resourceType": "Patient", "id": "clinical-1"}
         patient_entry = {
             "fullUrl": "urn:uuid:source-patient",
             "resource": {"resourceType": "Patient", "id": "source-patient"},
@@ -199,46 +202,29 @@ class FhirMdmServiceTests(unittest.TestCase):
 
         reference_map = reconcile_mdm_resources(bundle)
 
-        self.assertEqual(reference_map["Patient/source-patient"], "Patient/golden-1")
-        self.assertEqual(reference_map["urn:uuid:source-patient"], "Patient/golden-1")
+        self.assertEqual(reference_map["Patient/source-patient"], "Patient/clinical-1")
+        self.assertEqual(reference_map["urn:uuid:source-patient"], "Patient/clinical-1")
         self.assertEqual(bundle["entry"], [observation_entry])
         self.assertEqual(
             observation_entry["resource"]["subject"]["reference"],
-            "Patient/golden-1",
+            "Patient/clinical-1",
         )
+        feed.assert_called_once_with(patient_entry["resource"])
 
 
 class MdmSamePatientMatcherTests(unittest.TestCase):
-    @patch("services.fhir_mdm_service.find_linked_golden_id")
-    def test_matches_only_the_linked_golden_record_and_caches_lookups(self, linked):
-        linked.side_effect = lambda _type, source_id: (
-            "golden-1" if source_id == "source-1" else None
-        )
+    def test_matches_only_identical_clinical_references(self):
         matcher = make_mdm_same_patient_matcher()
 
-        self.assertTrue(matcher("Patient/source-1", "Patient/golden-1"))
-        self.assertTrue(matcher("Patient/source-1", "Patient/golden-1"))
-        self.assertTrue(matcher("Patient/golden-1", "Patient/source-1"))
-        self.assertFalse(matcher("Patient/source-1", "Patient/other"))
-        self.assertFalse(matcher("Patient/unlinked", "Patient/golden-1"))
-        self.assertEqual(linked.call_count, 4)
+        self.assertTrue(matcher("Patient/clinical-1", "Patient/clinical-1"))
+        self.assertFalse(matcher("Patient/clinical-1", "Patient/clinical-2"))
 
-    @patch("services.fhir_mdm_service.find_linked_golden_id")
-    def test_rejects_invalid_source_references_without_lookup(self, linked):
+    def test_rejects_invalid_references(self):
         matcher = make_mdm_same_patient_matcher()
 
-        self.assertFalse(matcher("Observation/1", "Patient/golden-1"))
-        self.assertFalse(matcher("Patient/bad id", "Patient/golden-1"))
-        self.assertFalse(matcher("Patient/source-1", "Observation/1"))
-        linked.assert_not_called()
-
-    @patch("services.fhir_mdm_service.find_linked_golden_id")
-    def test_reverse_lookup_failure_is_not_treated_as_no_match(self, linked):
-        linked.side_effect = [None, FhirMdmLookupError("lookup failed")]
-        matcher = make_mdm_same_patient_matcher()
-
-        with self.assertRaises(FhirMdmLookupError):
-            matcher("Patient/golden-1", "Patient/source-1")
+        self.assertFalse(matcher("Observation/1", "Patient/clinical-1"))
+        self.assertFalse(matcher("Patient/bad id", "Patient/bad id"))
+        self.assertFalse(matcher("Patient/clinical-1", "Observation/1"))
 
 
 class ConfirmedMdmLinkTests(unittest.TestCase):
@@ -302,6 +288,128 @@ class ConfirmedMdmLinkTests(unittest.TestCase):
         ]
         with self.assertRaises(FhirMdmLookupError):
             find_confirmed_patient_source_ids("golden-1")
+
+
+class MdmBaseRoutingTests(unittest.TestCase):
+    """MDM operations must target the separate MPI (MDM_BASE), not FHIR_BASE."""
+
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.post")
+    def test_mdm_match_defaults_to_mdm_base(self, post):
+        response = Mock()
+        response.json.return_value = {"resourceType": "Bundle", "entry": []}
+        post.return_value = response
+
+        find_mdm_matches({"resourceType": "Patient"})
+
+        self.assertEqual(
+            post.call_args.args[0],
+            "http://mpi-server:8080/fhir/$mdm-match",
+        )
+
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.get")
+    def test_query_links_default_to_mdm_base(self, get):
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {
+            "resourceType": "Parameters", "parameter": [],
+        }
+
+        self.assertIsNone(find_linked_golden_id("Patient", "source-1"))
+        self.assertEqual(
+            get.call_args.args[0],
+            "http://mpi-server:8080/fhir/$mdm-query-links",
+        )
+
+        self.assertEqual(find_confirmed_patient_source_ids("golden-1"), [])
+        self.assertEqual(
+            get.call_args.args[0],
+            "http://mpi-server:8080/fhir/$mdm-query-links",
+        )
+
+
+class MpiFeedAndResolutionTests(unittest.TestCase):
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_upserts_demographic_subset_conditionally(self, put):
+        put.return_value.json.return_value = {"resourceType": "Patient", "id": "mpi-1"}
+        resource = {
+            "resourceType": "Patient",
+            "id": "clinical-42",
+            "identifier": [
+                {"system": "urn:oid:2.16.756.5.32", "value": "7561234567897"},
+                {"system": "urn:source-a", "value": "A-4711"},
+            ],
+            "name": [{"family": "Muster"}],
+            "birthDate": "1980-05-14",
+            "photo": [{"data": "binary"}],
+        }
+
+        self.assertEqual(feed_mdm_demographics(resource), "mpi-1")
+
+        self.assertEqual(put.call_args.args[0], "http://mpi-server:8080/fhir/Patient")
+        self.assertEqual(
+            put.call_args.kwargs["params"],
+            {
+                "identifier": [
+                    "urn:oid:2.16.756.5.32|7561234567897",
+                    "urn:source-a|A-4711",
+                ],
+            },
+        )
+        body = put.call_args.kwargs["json"]
+        self.assertNotIn("id", body)
+        self.assertNotIn("photo", body)
+        self.assertEqual(body["name"], [{"family": "Muster"}])
+        self.assertEqual(body["birthDate"], "1980-05-14")
+
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_skips_resources_without_identifier(self, put):
+        self.assertIsNone(
+            feed_mdm_demographics({"resourceType": "Patient", "name": [{"family": "X"}]})
+        )
+        put.assert_not_called()
+
+    @patch("services.fhir_mdm_service.find_existing_resource_by_identifier")
+    @patch("services.fhir_mdm_service.find_mdm_match")
+    def test_resolve_merges_golden_and_own_identifiers_for_clinical_lookup(self, match, search):
+        match.return_value = {
+            "resourceType": "Patient",
+            "id": "golden-1",
+            "identifier": [
+                {"system": "urn:a", "value": "1"},
+                {"system": "urn:b", "value": "2"},
+            ],
+        }
+        search.return_value = {"resourceType": "Patient", "id": "clinical-7"}
+        resource = {
+            "resourceType": "Patient",
+            "identifier": [
+                {"system": "urn:b", "value": "2"},
+                {"system": "urn:c", "value": "3"},
+            ],
+        }
+
+        self.assertEqual(resolve_mdm_clinical_match(resource)["id"], "clinical-7")
+
+        self.assertEqual(
+            search.call_args.args[0]["identifier"],
+            [
+                {"system": "urn:a", "value": "1"},
+                {"system": "urn:b", "value": "2"},
+                {"system": "urn:c", "value": "3"},
+            ],
+        )
+
+    @patch("services.fhir_mdm_service.find_existing_resource_by_identifier")
+    @patch("services.fhir_mdm_service.find_mdm_match", return_value=None)
+    def test_resolve_returns_none_without_mpi_identity(self, match, search):
+        self.assertIsNone(
+            resolve_mdm_clinical_match(
+                {"resourceType": "Patient", "identifier": [{"system": "urn:a", "value": "1"}]}
+            )
+        )
+        search.assert_not_called()
 
 
 if __name__ == "__main__":

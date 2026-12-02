@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: 2026-11-20
+Stand: 2026-12-02
 
 ## Zielarchitektur
 
@@ -29,9 +29,10 @@ EPIC CDA
 
 - BridgeLink: Orchestrierung, Routing, Monitoring, Auftragssteuerung
 - Python Middleware: Parsing, Transformation, Mapping, Bundle-Erzeugung
-- HAPI FHIR: FHIR Repository, Source of Truth, Ressourcenverwaltung
+- HAPI FHIR (`hapi-fhir`, Port 8090, DB `omni_fhir_lab`): interner klinischer FHIR-Server, FHIR Repository, Ressourcenverwaltung; MDM deaktiviert, CH Core 6.0.0 / CH Term 3.3.0
+- HAPI MPI (`hapi-mpi`, Port 8091, DB `omni_mpi_lab`): separater Master Patient Index; MDM mit `ch-golden-v1` fuer Patient, Practitioner, Organization; haelt nur Identitaet, Identifier und Links, keine klinischen Daten. Der interne FHIR-Server ist aus MPI-Sicht ein Source-System wie externe Quellen, nur mit Schreibrechten.
 - Refdata.ch Partner-XML-Dateien und optionale Partner-API: Anreicherung von GLN-Daten
-- [HAPI-MDM-Vorprüfung](./hapi-mdm.md) in lokal erzeugten Importbundles fuer Patient, Practitioner und Organization; moegliche Treffer erfordern Klärung vor dem Write
+- [HAPI-MDM-Vorprüfung](./hapi-mdm.md) in lokal erzeugten Importbundles fuer Patient, Practitioner und Organization; moegliche Treffer erfordern Klärung vor dem Write. Seit 2026-12-02 fragt die Middleware den separaten MPI (`MDM_BASE`), löst sichere Treffer über Business-Identifier auf klinische Datensätze auf (kein Golden-Rewriting mehr) und schreibt bei jedem Import die Demografika per Conditional Update in den MPI.
 - Matrix Import Bot: geschuetzter Dateiimport fuer eMediplan und CDA
 
 ## Software-Architektur

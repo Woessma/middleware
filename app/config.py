@@ -2,6 +2,9 @@ import os
 
 
 FHIR_BASE = os.getenv("FHIR_BASE", "http://fhir-server:8080/fhir")
+# Separater MPI (HAPI mit MDM) fuer $mdm-match/$mdm-query-links und Golden Records.
+# Faellt ohne Konfiguration auf FHIR_BASE zurueck (Einserver-Setup).
+MDM_BASE = os.getenv("MDM_BASE", "") or FHIR_BASE
 HUSKY_VALIDATOR_URL = os.getenv("HUSKY_VALIDATOR_URL", "http://husky-validator:8091")
 PMLC_KEYCLOAK_ISSUER = os.getenv(
     "PMLC_KEYCLOAK_ISSUER", "https://idp.omnilink.ch/realms/omnilink"

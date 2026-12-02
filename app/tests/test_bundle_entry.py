@@ -72,32 +72,27 @@ class BundleEntryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusing to overwrite"):
             build_bundle_entry(dict(resource), same_procedure_patient=linked)
 
-    @patch("services.fhir_mdm_service.find_linked_golden_id")
     @patch("fhir.bundle.requests.get")
-    def test_procedure_matches_golden_candidate_for_source_patient(self, mock_get, linked):
+    def test_procedure_under_other_patient_is_not_matched_since_mpi_split(self, mock_get):
         resource = {
             "resourceType": "Procedure",
             "identifier": [{"system": "urn:test", "value": "same-procedure"}],
-            "subject": {"reference": "Patient/source"},
+            "subject": {"reference": "Patient/clinical-1"},
             "performer": [{"actor": {"display": "Author A"}}],
         }
-        source = {**resource, "id": "different", "performer": [
-            {"actor": {"display": "Author B"}}
-        ]}
-        golden = {**resource, "id": "equivalent", "subject": {
-            "reference": "Patient/golden"
-        }}
-        entries = [{"resource": source}, {"resource": golden}]
+        same = {**resource, "id": "same-patient"}
+        other = {
+            **resource, "id": "other-patient",
+            "subject": {"reference": "Patient/clinical-2"},
+        }
+        entries = [{"resource": other}, {"resource": same}]
         mock_get.return_value.json.return_value = {"entry": entries}
-        linked.side_effect = lambda _type, patient_id: (
-            "golden" if patient_id == "source" else None
-        )
 
         matcher = make_mdm_same_patient_matcher()
         entry = build_bundle_entry(dict(resource), same_procedure_patient=matcher)
-        self.assertEqual(entry["request"], {"method": "PUT", "url": "Procedure/equivalent"})
+        self.assertEqual(entry["request"], {"method": "PUT", "url": "Procedure/same-patient"})
 
-        entries.append({"resource": {**golden, "id": "also-equivalent"}})
+        mock_get.return_value.json.return_value = {"entry": [{"resource": other}]}
         with self.assertRaisesRegex(ValueError, "refusing to overwrite"):
             build_bundle_entry(dict(resource), same_procedure_patient=matcher)
 

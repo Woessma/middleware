@@ -94,8 +94,6 @@ from services.fhir_mdm_service import (
     FhirMdmLookupError,
     FhirMdmMatchConflictError,
     MDM_RESOURCE_TYPES,
-    find_linked_golden_id,
-    find_confirmed_patient_source_ids,
     make_mdm_same_patient_matcher,
     reconcile_mdm_resources,
 )
@@ -133,6 +131,7 @@ from config import (
     FHIR_BASE,
     FHIR_EXTERNAL_BASE_URL,
     FHIR_EXTERNAL_TIMEOUT,
+    MDM_BASE,
     TERMINOLOGY_BASE_URL,
     TERMINOLOGY_VALIDATION_MODE,
     VACD_SEND_BASE_URL,
@@ -147,6 +146,12 @@ from services.cda_validation_service import (
 )
 from services.pmlc_service import PmlcServiceError, PmlcSourceError, generate_pmlc
 from services.pmlc_auth_service import PmlcAuthError, authorize_pmlc
+from services.mdm_review_service import (
+    authorize_mdm_review,
+    backfill_mdm_from_clinical,
+    list_possible_matches,
+    update_possible_match,
+)
 from services.refdata_service import RefdataRefreshError, refresh_partner_files
 from services.emediplan_mapping_service import (
     EmediplanMappingRefreshError,
@@ -627,6 +632,85 @@ def keycloak_auth():
     return FileResponse(_app_file("keycloak-auth.js"), media_type="application/javascript")
 
 
+@app.get("/mdm-review.html", response_class=FileResponse, include_in_schema=False)
+def mdm_review_page():
+    return FileResponse(_app_file("mdm-review.html"), media_type="text/html")
+
+
+async def _authorize_mdm_review_request(request: Request) -> dict:
+    try:
+        return await run_in_threadpool(
+            authorize_mdm_review, request.headers.get("authorization", "")
+        )
+    except PmlcAuthError as exc:
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        raise HTTPException(
+            status_code=exc.status_code, detail=str(exc), headers=headers
+        ) from exc
+
+
+@app.get("/mdm/review/links")
+async def mdm_review_links(request: Request, resourceType: str = "Patient"):
+    await _authorize_mdm_review_request(request)
+    try:
+        links = await run_in_threadpool(list_possible_matches, resourceType)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (FhirMdmLookupError, requests.RequestException) as exc:
+        logger.warning("MDM review link query unavailable: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="Offene MDM-Zuordnungen konnten nicht geladen werden."
+        ) from exc
+    return JSONResponse({"links": links}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/mdm/review/links")
+async def mdm_review_decision(request: Request):
+    claims = await _authorize_mdm_review_request(request)
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Ungültige MDM-Entscheidung") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Ungültige MDM-Entscheidung")
+    try:
+        outcome = await run_in_threadpool(
+            update_possible_match,
+            payload.get("goldenResourceId"),
+            payload.get("sourceResourceId"),
+            payload.get("matchResult"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except requests.RequestException as exc:
+        logger.warning("MDM review decision failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="MDM-Entscheidung konnte nicht gespeichert werden."
+        ) from exc
+    logger.info(
+        "MDM review decision: actor=%s %s -> %s (%s)",
+        claims.get("sub"),
+        outcome["sourceResourceId"],
+        outcome["goldenResourceId"],
+        outcome["matchResult"],
+    )
+    return JSONResponse(outcome, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/mdm/review/backfill")
+async def mdm_review_backfill(request: Request):
+    claims = await _authorize_mdm_review_request(request)
+    try:
+        summary = await run_in_threadpool(backfill_mdm_from_clinical)
+    except (FhirMdmLookupError, requests.RequestException) as exc:
+        logger.warning("MDM backfill failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="Bestandsabgleich konnte nicht abgeschlossen werden."
+        ) from exc
+    logger.info("MDM backfill by actor=%s: %s", claims.get("sub"), summary)
+    return JSONResponse(summary, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/admin/api/overview")
 def admin_overview():
     return {
@@ -635,11 +719,13 @@ def admin_overview():
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "services": {
             "fhir": _check_service(f"{FHIR_BASE.rstrip('/')}/metadata"),
+            "mdm": _check_service(f"{MDM_BASE.rstrip('/')}/metadata"),
             "terminology": _check_service(TERMINOLOGY_BASE_URL),
             "vacd_send": _check_service(f"{VACD_SEND_BASE_URL.rstrip('/')}/metadata"),
         },
         "configuration": {
             "fhir_base": FHIR_BASE,
+            "mdm_base": MDM_BASE,
             "terminology_base": TERMINOLOGY_BASE_URL,
             "vacd_send_base": VACD_SEND_BASE_URL,
             "terminology_validation": TERMINOLOGY_VALIDATION_MODE,
@@ -1371,8 +1457,9 @@ async def echosos_poc_notfall_patients(request: Request):
 
         patients = {}
         for patient_id, resource in matches.items():
-            golden_id = await run_in_threadpool(find_linked_golden_id, "Patient", patient_id)
-            primary_id = golden_id or patient_id
+            # Seit der MPI-Trennung ist jeder klinische Patient sein eigener
+            # Primaerdatensatz; Golden Records existieren nur im MPI.
+            primary_id = patient_id
             if primary_id in patients:
                 continue
             primary = matches.get(primary_id)
@@ -1409,11 +1496,11 @@ async def echosos_poc_notfall_patients(request: Request):
 
 async def _load_echosos_mdm_chart(patient_id: str, request: Request) -> dict:
     try:
-        golden_id = await run_in_threadpool(find_linked_golden_id, "Patient", patient_id)
-        primary_id = golden_id or patient_id
-        source_ids = await run_in_threadpool(find_confirmed_patient_source_ids, primary_id)
+        # Seit der MPI-Trennung liegt die vollstaendige Akte unter genau einem
+        # klinischen Patient; MPI-Quell-IDs sind hier nicht mehr aufloesbar.
+        primary_id = patient_id
         entries = {}
-        for selected_id in [primary_id, *source_ids]:
+        for selected_id in [primary_id]:
             response = await _proxy_echosos_fhir_request(
                 f"Patient/{selected_id}/$everything", request, query_params=[("_count", "500")],
             )

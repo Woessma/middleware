@@ -335,12 +335,16 @@ class EmediplanBridgeLinkImportTests(unittest.TestCase):
                 side_effect=reconcile_mdm_resources,
             ),
             patch(
-                "services.fhir_mdm_service.find_mdm_match",
+                "services.fhir_mdm_service.resolve_mdm_clinical_match",
                 side_effect=lambda resource: (
                     {"resourceType": "Patient", "id": "patient-existing"}
                     if resource["resourceType"] == "Patient"
                     else None
                 ),
+            ),
+            patch(
+                "services.fhir_mdm_service.feed_mdm_demographics",
+                return_value=None,
             ),
             patch(
                 "main.find_existing_resource_by_identifier",

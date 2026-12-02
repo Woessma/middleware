@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="cache-control" content="no-store">
+  <title>MPI: Offene Patientenzuordnungen klären</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172033;
+      background: #f3f5f8;
+    }
+    body { max-width: 1100px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    h1, h2 { line-height: 1.2; }
+    .card {
+      background: white;
+      border: 1px solid #d6dce5;
+      border-radius: 0.6rem;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+    label { display: grid; gap: 0.35rem; font-weight: 600; }
+    input, select, button { font: inherit; }
+    input[type="text"], select {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #aeb8c7;
+      border-radius: 0.35rem;
+      padding: 0.55rem;
+    }
+    button {
+      border: 0;
+      border-radius: 0.35rem;
+      padding: 0.6rem 1rem;
+      background: #1458d6;
+      color: white;
+      cursor: pointer;
+    }
+    button.secondary { background: #5b6b82; }
+    button.danger { background: #b3261e; }
+    button:disabled { background: #aeb8c7; cursor: not-allowed; }
+    .row { display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: end; }
+    .row > * { flex: 1 1 220px; }
+    .row > .actions { flex: 0 0 auto; display: flex; gap: 0.5rem; }
+    .status { min-height: 1.2em; font-weight: 600; }
+    .status[data-error="true"] { color: #b3261e; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+    .pair h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+    .side { background: #f3f5f8; border-radius: 0.35rem; padding: 0.7rem; }
+    .side dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.8rem; }
+    .side dt { font-weight: 600; }
+    .side dd { margin: 0; overflow-wrap: anywhere; }
+    .decision { margin-top: 0.8rem; display: flex; gap: 0.5rem; }
+    .muted { color: #5b6b82; }
+    pre { background: #f3f5f8; border-radius: 0.35rem; padding: 0.7rem; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>MPI: Offene Patientenzuordnungen</h1>
+  <p class="muted">
+    Der MPI meldet mögliche Dubletten als <code>POSSIBLE_MATCH</code>. Hier wird
+    fachlich entschieden: <strong>Bestätigen</strong> verbindet den Datensatz mit dem
+    Golden Record (<code>MATCH</code>), <strong>Ablehnen</strong> trennt ihn
+    (<code>NO_MATCH</code>). Die Entscheidung wirkt nur im MPI; klinische Daten
+    werden nicht verändert.
+  </p>
+
+  <section class="card" aria-labelledby="auth-heading">
+    <h2 id="auth-heading">Anmeldung</h2>
+    <div class="row">
+      <label for="keycloakClientId">Keycloak Client-ID
+        <input id="keycloakClientId" type="text" autocomplete="off" value="app-omnilink-cardtest">
+      </label>
+      <div class="actions">
+        <button id="keycloakLoginBtn" type="button">Anmelden</button>
+        <button id="keycloakLogoutBtn" class="secondary" type="button">Abmelden</button>
+      </div>
+    </div>
+    <p id="keycloakStatus" class="status" role="status">Kein Keycloak-Token aktiv.</p>
+  </section>
+
+  <section class="card" aria-labelledby="links-heading">
+    <h2 id="links-heading">Offene POSSIBLE_MATCH-Links</h2>
+    <div class="row">
+      <label for="resource-type">Ressourcentyp
+        <select id="resource-type">
+          <option value="Patient" selected>Patient</option>
+          <option value="Practitioner">Practitioner</option>
+          <option value="Organization">Organization</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button id="load-links" type="button">Laden</button>
+      </div>
+    </div>
+    <p id="links-status" class="status" role="status"></p>
+    <div id="links"></div>
+  </section>
+
+  <section class="card" aria-labelledby="backfill-heading">
+    <h2 id="backfill-heading">Bestandsabgleich</h2>
+    <p class="muted">
+      Überträgt die Demografika aller Patient-, Practitioner- und
+      Organization-Ressourcen des klinischen Servers in den MPI
+      (konditionaler Upsert, Ressourcen ohne Identifier werden übersprungen).
+    </p>
+    <button id="run-backfill" type="button">Bestandsabgleich starten</button>
+    <p id="backfill-status" class="status" role="status"></p>
+    <pre id="backfill-result" hidden></pre>
+  </section>
+
+  <script src="/keycloak-auth.js"></script>
+  <script>
+    const linksElement = document.getElementById("links");
+    const linksStatus = document.getElementById("links-status");
+    const backfillStatus = document.getElementById("backfill-status");
+    const backfillResult = document.getElementById("backfill-result");
+
+    function setStatus(element, message, error = false) {
+      element.textContent = message;
+      element.dataset.error = error ? "true" : "false";
+    }
+
+    function authHeaders() {
+      const headers = window.keycloakAuthHeaders();
+      if (!headers.Authorization) {
+        throw new Error("Bitte zuerst mit Keycloak anmelden.");
+      }
+      return headers;
+    }
+
+    async function requestJson(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: { ...authHeaders(), ...(options.headers || {}) },
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.detail || `HTTP ${response.status}`);
+      }
+      return payload;
+    }
+
+    function describe(resource) {
+      const name = (resource.name || [])
+        .map(n => n.text || [...(n.given || []), n.family || ""].join(" ").trim())
+        .filter(Boolean)
+        .join(" / ") || resource.name || "";
+      const identifiers = (resource.identifier || [])
+        .map(i => `${i.system || "?"} | ${i.value || "?"}`);
+      return { name, identifiers };
+    }
+
+    function side(title, reference, resource) {
+      const info = describe(resource);
+      const rows = [
+        ["MPI-Referenz", reference],
+        ["Name", info.name],
+        ["Geburtsdatum", resource.birthDate || ""],
+        ["Geschlecht", resource.gender || ""],
+        ["Identifier", info.identifiers.join("\n")],
+      ].filter(([, value]) => value);
+      const items = rows
+        .map(([k, v]) => `<dt>${k}</dt><dd>${String(v).replace(/</g, "&lt;")}</dd>`)
+        .join("");
+      return `<div class="side"><h3>${title}</h3><dl>${items}</dl></div>`;
+    }
+
+    function renderLinks(links) {
+      linksElement.innerHTML = "";
+      if (!links.length) {
+        setStatus(linksStatus, "Keine offenen POSSIBLE_MATCH-Links.");
+        return;
+      }
+      setStatus(linksStatus, `${links.length} offene Zuordnung(en).`);
+      links.forEach(link => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="pair">
+            ${side("Golden Record", link.goldenResourceId, link.golden)}
+            ${side("Kandidat (Source)", link.sourceResourceId, link.source)}
+          </div>
+          <div class="decision">
+            <button type="button" data-result="MATCH">Bestätigen (MATCH)</button>
+            <button type="button" class="danger" data-result="NO_MATCH">Ablehnen (NO_MATCH)</button>
+          </div>
+          <p class="status" role="status"></p>`;
+        const status = card.querySelector(".status");
+        card.querySelectorAll("button[data-result]").forEach(button => {
+          button.addEventListener("click", async () => {
+            card.querySelectorAll("button").forEach(b => { b.disabled = true; });
+            try {
+              await requestJson("/mdm/review/links", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  goldenResourceId: link.goldenResourceId,
+                  sourceResourceId: link.sourceResourceId,
+                  matchResult: button.dataset.result,
+                }),
+              });
+              setStatus(status, `Gespeichert: ${button.dataset.result}.`);
+            } catch (error) {
+              setStatus(status, error.message, true);
+              card.querySelectorAll("button").forEach(b => { b.disabled = false; });
+            }
+          });
+        });
+        linksElement.appendChild(card);
+      });
+    }
+
+    document.getElementById("load-links").addEventListener("click", async () => {
+      linksElement.innerHTML = "";
+      setStatus(linksStatus, "Lade offene Zuordnungen…");
+      try {
+        const type = document.getElementById("resource-type").value;
+        const payload = await requestJson(`/mdm/review/links?resourceType=${encodeURIComponent(type)}`);
+        renderLinks(payload.links || []);
+      } catch (error) {
+        setStatus(linksStatus, error.message, true);
+      }
+    });
+
+    document.getElementById("run-backfill").addEventListener("click", async () => {
+      backfillResult.hidden = true;
+      setStatus(backfillStatus, "Bestandsabgleich läuft…");
+      try {
+        const summary = await requestJson("/mdm/review/backfill", { method: "POST" });
+        backfillResult.textContent = JSON.stringify(summary, null, 2);
+        backfillResult.hidden = false;
+        setStatus(backfillStatus, "Bestandsabgleich abgeschlossen.");
+      } catch (error) {
+        setStatus(backfillStatus, error.message, true);
+      }
+    });
+  </script>
+</body>
+</html>

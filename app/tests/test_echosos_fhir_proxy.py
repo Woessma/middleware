@@ -27,8 +27,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", return_value=None),
-            patch("main.find_confirmed_patient_source_ids", return_value=[]),
             patch("main._proxy_echosos_fhir_request", return_value=Mock(
                 status_code=200, body=json.dumps(body).encode(),
             )),
@@ -40,17 +38,11 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertIn("nicht vollständig", response.json()["detail"])
 
-    def test_mdm_chart_keeps_one_patient_and_includes_confirmed_source_resources(self):
+    def test_mdm_chart_loads_the_selected_clinical_patient_chart(self):
         def chart(path, *_args, **_kwargs):
-            patient_id = path.split("/")[1]
-            specific = (
-                {"resourceType": "Immunization", "id": "v1", "patient": {"reference": "Patient/source"}}
-                if patient_id == "source" else
-                {"resourceType": "Observation", "id": "o1", "subject": {"reference": "Patient/golden"}}
-            )
             resources = [
-                {"resourceType": "Patient", "id": patient_id},
-                specific,
+                {"resourceType": "Patient", "id": "source"},
+                {"resourceType": "Observation", "id": "o1", "subject": {"reference": "Patient/source"}},
                 {"resourceType": "Practitioner", "id": "shared"},
             ]
             return Mock(status_code=200, body=json.dumps({
@@ -60,8 +52,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
 
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", return_value="golden"),
-            patch("main.find_confirmed_patient_source_ids", return_value=["source"]),
             patch("main._proxy_echosos_fhir_request", side_effect=chart) as lookup,
         ):
             response = self.client.get("/echosos/fhir/Patient/source/$mdm-everything", headers=self.headers)
@@ -70,20 +60,19 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         resources = [entry["resource"] for entry in response.json()["entry"]]
         self.assertEqual([(r["resourceType"], r["id"]) for r in resources], [
-            ("Patient", "golden"), ("Observation", "o1"), ("Practitioner", "shared"), ("Immunization", "v1"),
+            ("Patient", "source"), ("Observation", "o1"), ("Practitioner", "shared"),
         ])
-        self.assertEqual(resources[-1]["patient"]["reference"], "Patient/source")
         self.assertEqual([call.args[0] for call in lookup.await_args_list],
-                         ["Patient/golden/$everything", "Patient/source/$everything"])
+                         ["Patient/source/$everything"])
 
-    def test_mdm_chart_rejects_unauthorized_requests_without_reading_links(self):
+    def test_mdm_chart_rejects_unauthorized_requests_without_loading_chart(self):
         with (
             patch("main.authorize_echosos", side_effect=PmlcAuthError(401, "denied")),
-            patch("main.find_linked_golden_id") as lookup,
+            patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock) as lookup,
         ):
             response = self.client.get("/echosos/fhir/Patient/golden/$mdm-everything")
         self.assertEqual(response.status_code, 401)
-        lookup.assert_not_called()
+        lookup.assert_not_awaited()
 
     def test_poc_notfall_test_page_is_served_separately(self):
         response = self.client.get("/echosos-poc-notfall-test.html")
@@ -96,7 +85,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertIn("sourceFile", response.text)
         self.assertIn("POC-JSON erzeugen", response.text)
 
-    def test_poc_search_groups_confirmed_matches_but_keeps_unlinked_patients(self):
+    def test_poc_search_returns_each_clinical_patient_once(self):
         demographic_fields = {"name": [{"family": "Beispiel"}], "birthDate": "1980-01-02"}
         upstream = {
             "resourceType": "Bundle",
@@ -109,7 +98,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", side_effect=["golden", None, None]),
             patch("main._proxy_echosos_fhir_request", return_value=Mock(
                 status_code=200, body=json.dumps(upstream).encode(),
             )) as lookup,
@@ -121,7 +109,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "patients": [{"id": pid, **demographic_fields} for pid in ("golden", "unlinked")],
+            "patients": [{"id": pid, **demographic_fields} for pid in ("source", "golden", "unlinked")],
             "truncated": True,
         })
         lookup.assert_awaited_once()
@@ -140,7 +128,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id") as mdm_lookup,
             patch("main._proxy_echosos_fhir_request", return_value=Mock(
                 status_code=200, body=json.dumps(body).encode(),
             )),
@@ -152,7 +139,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 502)
-        mdm_lookup.assert_not_called()
 
     def test_poc_search_marks_unloaded_total_as_truncated(self):
         body = {
@@ -163,7 +149,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", return_value=None),
             patch("main._proxy_echosos_fhir_request", return_value=Mock(
                 status_code=200, body=json.dumps(body).encode(),
             )),
@@ -177,18 +162,15 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["truncated"])
 
-    def test_poc_search_loads_golden_patient_for_source_only_identifier_match(self):
+    def test_poc_search_returns_identifier_match_directly(self):
         source = {"resourceType": "Patient", "id": "source"}
-        golden = {"resourceType": "Patient", "id": "golden", "gender": "female"}
         with (
             patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", return_value="golden"),
             patch("main._proxy_echosos_fhir_request", side_effect=[
                 Mock(status_code=200, body=json.dumps({
                     "resourceType": "Bundle", "type": "searchset",
                     "entry": [{"resource": source}],
                 }).encode()),
-                Mock(status_code=200, body=json.dumps(golden).encode()),
             ]) as lookup,
         ):
             response = self.client.get(
@@ -196,34 +178,17 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "patients": [{"id": "golden", "gender": "female"}], "truncated": False,
+            "patients": [{"id": "source"}], "truncated": False,
         })
-        self.assertEqual([call.args[0] for call in lookup.await_args_list], ["Patient", "Patient/golden"])
+        self.assertEqual([call.args[0] for call in lookup.await_args_list], ["Patient"])
 
-    def test_poc_search_does_not_choose_between_conflicting_confirmed_links(self):
-        with (
-            patch("main.authorize_echosos"),
-            patch("main.find_linked_golden_id", side_effect=FhirMdmMatchConflictError("ambiguous")),
-            patch("main._proxy_echosos_fhir_request", return_value=Mock(
-                status_code=200,
-                body=b'{"resourceType":"Bundle","type":"searchset","entry":[{"resource":{"resourceType":"Patient","id":"source"}}]}',
-            )),
-        ):
-            response = self.client.get(
-                "/echosos/poc-notfall-patients", params={"identifier": "urn:test|1"}, headers=self.headers,
-            )
-        self.assertEqual(response.status_code, 409)
-
-    def _mock_poc_access(self, golden_id=None, source_ids=()):
+    def _mock_poc_access(self):
         self.enterContext(patch("main.authorize_echosos"))
-        self.enterContext(patch("main.find_linked_golden_id", return_value=golden_id))
-        self.enterContext(patch("main.find_confirmed_patient_source_ids", return_value=list(source_ids)))
 
     def test_poc_notfall_rejects_unauthorized_requests_before_searching(self):
         with (
             patch("main.authorize_echosos", side_effect=PmlcAuthError(401, "denied")),
             patch("main._patient_search") as patient_search,
-            patch("main.find_linked_golden_id") as mdm_lookup,
         ):
             response = self.client.post(
                 "/echosos/poc-notfall-logobject",
@@ -232,24 +197,23 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 401)
         patient_search.assert_not_called()
-        mdm_lookup.assert_not_called()
 
     @patch("main._patient_search")
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)
     def test_poc_notfall_logobject_is_created_from_selected_fhir_patient(
         self, everything, patient_search,
     ):
-        self._mock_poc_access(golden_id="golden", source_ids=["p1"])
+        self._mock_poc_access()
         patient = {
             "resourceType": "Patient",
-            "id": "golden",
+            "id": "p1",
             "name": [{"given": ["Eva"], "family": "Beispiel"}],
             "birthDate": "1980-01-02",
             "gender": "female",
         }
         def chart(path, *_args, **_kwargs):
-            resources = [patient] if path.startswith("Patient/golden/") else [
-                {"resourceType": "Patient", "id": "p1"},
+            resources = [
+                patient,
                 {
                     "resourceType": "Condition",
                     "id": "condition",
@@ -282,7 +246,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(data["medical"]["preExistingConditions"], ["Asthma"])
         patient_search.assert_not_called()
         self.assertEqual([call.args[0] for call in everything.await_args_list],
-                         ["Patient/golden/$everything", "Patient/p1/$everything"])
+                         ["Patient/p1/$everything"])
 
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)
     def test_poc_notfall_logobject_rejects_invalid_selected_patient_id(self, everything):
@@ -298,10 +262,9 @@ class EchoSosFhirProxyTests(unittest.TestCase):
 
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)
     def test_poc_notfall_logobject_rejects_bundle_without_selected_patient(self, everything):
-        self._mock_poc_access(golden_id="golden", source_ids=["p1"])
+        self._mock_poc_access()
         everything.side_effect = [
-            Mock(status_code=200, body=b'{"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Patient","id":"golden"}}]}'),
-            Mock(status_code=200, body=b'{"resourceType":"Bundle","entry":[]}'),
+            Mock(status_code=200, body=b'{"resourceType":"Bundle","type":"searchset","entry":[{"resource":{"resourceType":"Patient","id":"someone-else"}}]}'),
         ]
 
         response = self.client.post(

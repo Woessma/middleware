@@ -1,15 +1,26 @@
+import copy
 import re
 
 import requests
 
-from config import FHIR_BASE
+from config import MDM_BASE
 from fhir.bundle import rewrite_bundle_references
+from services.fhir_duplicate_service import (
+    _escape_search_token,
+    find_existing_resource_by_identifier,
+)
 
 
 MATCH_GRADE_URL = "http://hl7.org/fhir/StructureDefinition/match-grade"
 MDM_RESOURCE_TYPES = {"Patient", "Practitioner", "Organization"}
 MATCH_GRADES = {"certain", "probable", "possible"}
 MDM_RECORD_STATUS_SYSTEM = "http://hapifhir.io/fhir/NamingSystem/mdm-record-status"
+
+MDM_DEMOGRAPHIC_FIELDS = {
+    "Patient": ("identifier", "active", "name", "telecom", "gender", "birthDate", "address"),
+    "Practitioner": ("identifier", "active", "name", "telecom", "gender", "address"),
+    "Organization": ("identifier", "active", "name", "alias", "telecom", "address"),
+}
 
 
 class FhirMdmLookupError(RuntimeError):
@@ -57,7 +68,8 @@ def _link_parameters(response) -> list[dict]:
     return parameters
 
 
-def find_mdm_matches(resource: dict, fhir_base: str = FHIR_BASE):
+def find_mdm_matches(resource: dict, fhir_base: str | None = None):
+    fhir_base = fhir_base or MDM_BASE
     resource_type = resource.get("resourceType")
     if resource_type not in MDM_RESOURCE_TYPES:
         raise ValueError("Unsupported MDM resourceType")
@@ -135,8 +147,9 @@ def find_mdm_matches(resource: dict, fhir_base: str = FHIR_BASE):
 
 
 def find_linked_golden_id(
-    resource_type: str, source_id: str, fhir_base: str = FHIR_BASE,
+    resource_type: str, source_id: str, fhir_base: str | None = None,
 ) -> str | None:
+    fhir_base = fhir_base or MDM_BASE
     source_reference = f"{resource_type}/{source_id}"
     response = requests.get(
         f"{fhir_base.rstrip('/')}/$mdm-query-links",
@@ -169,19 +182,109 @@ def find_linked_golden_id(
     return golden_ids[0] if golden_ids else None
 
 
-def make_mdm_same_patient_matcher():
-    """Match a source and its confirmed golden Patient in either direction."""
-    source_to_golden = {}
+def feed_mdm_demographics(resource: dict) -> str | None:
+    """Upsert the demographic subset of a master-data resource into the MPI.
 
-    def golden_reference(reference):
-        if reference not in source_to_golden:
-            golden_id = find_linked_golden_id(
-                "Patient", reference.split("/", 1)[1]
-            )
-            source_to_golden[reference] = (
-                f"Patient/{golden_id}" if golden_id else None
-            )
-        return source_to_golden[reference]
+    A conditional update on the first business identifier keeps re-imports
+    from creating duplicate source records in the MPI. Resources without an
+    identifier are skipped (no deterministic upsert key) and None is returned.
+    """
+    resource_type = resource.get("resourceType")
+    if resource_type not in MDM_RESOURCE_TYPES:
+        raise ValueError("Unsupported MDM resourceType")
+    identifiers = resource.get("identifier") or []
+    if isinstance(identifiers, dict):
+        identifiers = [identifiers]
+    upsert_tokens = [
+        f"{_escape_search_token(item['system'])}|{_escape_search_token(item['value'])}"
+        for item in identifiers
+        if isinstance(item, dict) and item.get("system") and item.get("value")
+    ]
+    if not upsert_tokens:
+        return None
+
+    demographics = {"resourceType": resource_type}
+    demographics.update(
+        {
+            field: copy.deepcopy(resource[field])
+            for field in MDM_DEMOGRAPHIC_FIELDS[resource_type]
+            if field in resource
+        }
+    )
+    response = requests.put(
+        f"{MDM_BASE.rstrip('/')}/{resource_type}",
+        # Alle Identifier als UND-Bedingung: jede Quelle behaelt ihren eigenen
+        # MPI-Source-Record; nur der identische Re-Import aktualisiert ihn.
+        params={"identifier": upsert_tokens},
+        json=demographics,
+        headers={
+            "Content-Type": "application/fhir+json",
+            "Accept": "application/fhir+json",
+        },
+        timeout=60,
+    )
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise FhirMdmLookupError("MPI demographics feed returned invalid JSON") from exc
+    if not isinstance(payload, dict) or payload.get("resourceType") != resource_type:
+        raise FhirMdmLookupError("MPI demographics feed returned an unexpected resource")
+    return payload.get("id")
+
+
+def find_clinical_by_identity(resource_type: str, *identifier_sets) -> dict | None:
+    """Find the clinical-server record for an identity via business identifiers.
+
+    Merges the given identifier lists (typically the incoming resource's and
+    its MPI Golden Record's) and searches the clinical server. Raises
+    FhirResourceMatchConflictError when the identifiers point at different
+    clinical records.
+    """
+    identifiers, seen = [], set()
+    for identifier_set in identifier_sets:
+        items = identifier_set or []
+        if isinstance(items, dict):
+            items = [items]
+        for item in items:
+            if not isinstance(item, dict) or not item.get("system") or not item.get("value"):
+                continue
+            key = (item["system"], item["value"])
+            if key in seen:
+                continue
+            seen.add(key)
+            identifiers.append({"system": item["system"], "value": item["value"]})
+    if not identifiers:
+        return None
+    return find_existing_resource_by_identifier(
+        {"resourceType": resource_type, "identifier": identifiers}
+    )
+
+
+def resolve_mdm_clinical_match(resource: dict) -> dict | None:
+    """Resolve a master-data resource to its clinical-server record via the MPI.
+
+    The MPI answers identity ($mdm-match); the clinical record is then located
+    through the merged business identifiers of the Golden Record and the
+    incoming resource. Returns None without an MPI match or without an
+    existing clinical record; possible matches and ambiguity raise conflicts.
+    """
+    golden = find_mdm_match(resource)
+    if golden is None:
+        return None
+    return find_clinical_by_identity(
+        resource["resourceType"], golden.get("identifier"), resource.get("identifier"),
+    )
+
+
+def make_mdm_same_patient_matcher():
+    """Treat Patient references as the same person only when identical.
+
+    Since the MPI split, clinical resources reference clinical Patients only;
+    identity is resolved against the MPI before the write, so differing
+    references mean different patients. Mixed source/golden references no
+    longer exist in the clinical server.
+    """
 
     def same_patient(existing_reference, incoming_reference):
         if not all(
@@ -189,10 +292,7 @@ def make_mdm_same_patient_matcher():
             for reference in (existing_reference, incoming_reference)
         ):
             return False
-        return (
-            golden_reference(existing_reference) == incoming_reference
-            or golden_reference(incoming_reference) == existing_reference
-        )
+        return existing_reference == incoming_reference
 
     return same_patient
 
@@ -200,7 +300,7 @@ def make_mdm_same_patient_matcher():
 def find_confirmed_patient_source_ids(golden_id: str) -> list[str]:
     golden_reference = f"Patient/{golden_id}"
     response = requests.get(
-        f"{FHIR_BASE.rstrip('/')}/$mdm-query-links",
+        f"{MDM_BASE.rstrip('/')}/$mdm-query-links",
         params={
             "goldenResourceId": golden_reference, "resourceType": "Patient",
             "matchResult": "MATCH", "_count": 50,
@@ -232,7 +332,8 @@ def find_confirmed_patient_source_ids(golden_id: str) -> list[str]:
     return sorted(sources)
 
 
-def find_mdm_match(resource: dict, fhir_base: str = FHIR_BASE):
+def find_mdm_match(resource: dict, fhir_base: str | None = None):
+    fhir_base = fhir_base or MDM_BASE
     matches = find_mdm_matches(resource, fhir_base=fhir_base)
     if any(match["grade"] != "certain" for match in matches):
         raise FhirMdmMatchConflictError(
@@ -308,7 +409,8 @@ def reconcile_mdm_resources(bundle: dict):
         if resource_type not in MDM_RESOURCE_TYPES:
             continue
 
-        existing = find_mdm_match(resource)
+        existing = resolve_mdm_clinical_match(resource)
+        feed_mdm_demographics(resource)
         if not existing:
             continue
 

@@ -1,8 +1,117 @@
 # HAPI FHIR: Master Data Management (MDM)
 
-Stand: 2026-12-01 · HAPI FHIR 8.12.0 · Regelversion `ch-golden-v1`
+Stand: 2026-12-02 · Regelversion `ch-golden-v1`
 
 ## Aktueller Deploy-Status
+
+### Erster CDA-Echtimport über die neue Architektur 2026-12-02
+
+Der erste `POST /v1/cda/import` nach dem Neuaufbau scheiterte mit HTTP 422
+(`SLICING_CANNOT_BE_EVALUATED`, fehlendes `iso21090-codedString`; kein
+HAPI-Write). Nach dem Wiedereinspielen der Definition lief derselbe Import
+erfolgreich über den deployten Dispatcher Revision 117: Patient mit AHV- und
+EPIC-Identifier plus technischem CDA-Source-Identifier im klinischen Server;
+der MPI wurde über den Demografie-Feed automatisch mit je einem Source- und
+Golden-Record für Patient, Practitioner und Organization befüllt
+(Patient-Link `MATCH`/`AUTO`). Der Re-Import desselben CDA war idempotent:
+ausschliesslich `200 OK`-Updates, null exakte Dubletten über Observation,
+Procedure, Condition, MedicationStatement und AllergyIntolerance; der MPI
+blieb unverändert (konditionaler Upsert).
+
+### Neuaufbau als Zweiserver-Architektur (MPI-Trennung) 2026-12-02
+
+Das LAB wurde auf ausdrückliche Freigabe vollständig neu aufgebaut. MDM läuft
+jetzt als separater MPI, getrennt vom internen klinischen FHIR-Server:
+
+- **`hapi-mpi`** (Port 8091, DB `omni_mpi_lab`): Image `hapiproject/hapi:latest`,
+  MDM aktiviert mit den unveränderten `ch-golden-v1`-Regeln für Patient,
+  Practitioner und Organization. Keine Projektions-Extension, keine IGs.
+  Konfiguration unter `/opt/docker/hapi-mpi/`.
+- **`hapi-fhir`** (Port 8090, DB `omni_fhir_lab`): Image `hapiproject/hapi:latest`,
+  **MDM deaktiviert**, CH Core `6.0.0` und CH Term `3.3.0` im Modus
+  `STORE_AND_INSTALL`. Die bisherige Projektions-Extension ist nicht mehr
+  deployt. Containername und Port bleiben unverändert, `FHIR_BASE` der
+  Middleware funktioniert weiter.
+
+Abgeräumt wurden der alte Container, das Volume `hapi_fhir_data` (neu leer
+angelegt) und die Datenbank `omni_hapi_lab_7f013e430432` inklusive des
+CDA-EPIC-Testimports vom 01.12.; Dumps existieren nicht mehr.
+
+Smoke-Test MPI: Zwei Patients mit identischer AHVN13 erzeugten einen Golden
+Record mit zwei `MATCH`/`AUTO`-Links; `$mdm-match` lieferte Score 1.0
+(`certain`). Der klinische Server lehnt `$mdm-match` mit HTTP 400 ab und
+erzeugte beim Patient-Write keinen Golden Record. Alle Testdaten wurden über
+`$mdm-clear` und Delete entfernt; beide Server sind leer.
+
+Bekanntes, unverändertes Verhalten: Die ValueSet-Vorberechnungsjobs scheitern
+weiterhin mit `HSEARCH800001`, da Hibernate Search deaktiviert ist. Das
+CH-Core-Patient-Profil ist installiert (70 StructureDefinitions); die
+vollständige Prüfung der zehn CDA-EPIC-Profile steht aus.
+`iso21090-codedString|5.3.0-ballot-tc1` wurde am 2026-12-02 nach dem ersten
+CDA-Importversuch (HTTP 422, `SLICING_CANNOT_BE_EVALUATED`, kein HAPI-Write)
+erneut per `PUT /fhir/StructureDefinition/iso21090-codedString` aus
+`husky-validator/src/main/resources/definitions/iso21090-codedString.json`
+eingespielt; eine synthetische Validierungsprobe mit
+`contact.address.country`-Extension lief danach fehlerfrei. Achtung: Diese
+Definition liegt nur in der Datenbank und muss nach jedem leeren Neuaufbau
+des klinischen Servers erneut eingespielt werden.
+
+**Offene Folgearbeiten:**
+
+1. ~~Middleware auf den MPI umstellen~~ **Erledigt 2026-12-02:** `config.py`
+   stellt `MDM_BASE` bereit (Fallback `FHIR_BASE`); `fhir_mdm_service.py` und
+   der Golden-Patient-Read in `echosos_review_service.py` nutzen `MDM_BASE`.
+   Compose setzt `MDM_BASE=http://hapi-mpi:8080/fhir`;
+   `/admin/api/overview` prüft und zeigt `mdm`/`mdm_base`. Live verifiziert:
+   `$mdm-match` aus der Middleware trifft den MPI und liefert ein leeres
+   Ergebnis statt HTTP 400.
+2. ~~Demografie-Feed~~ **Erledigt 2026-12-02:** `feed_mdm_demographics`
+   schreibt bei jedem Import die demografische Teilmenge von Patient,
+   Practitioner und Organization per Conditional Update in den MPI. Der
+   Upsert-Schlüssel ist das vollständige Identifier-Set (UND-Verknüpfung):
+   jede Quelle behält ihren eigenen MPI-Source-Record, nur der identische
+   Re-Import aktualisiert ihn. Ressourcen ohne Identifier werden nicht in
+   den MPI geschrieben.
+3. ~~Golden-Rewriting~~ **Erledigt 2026-12-02:** Kein Golden-Rewriting mehr.
+   `resolve_mdm_clinical_match` fragt den MPI (`$mdm-match`) und löst den
+   Treffer über die vereinigten Business-Identifier von Golden Record und
+   eingehender Ressource auf einen Datensatz des klinischen Servers auf.
+   `reconcile_mdm_resources`, der CDA-Pfad (`_resolve_cda_import_entity`)
+   und der EchoSOS-Import referenzieren ausschliesslich klinische IDs;
+   POSSIBLE_MATCH und Mehrdeutigkeit blockieren weiterhin mit HTTP 409.
+   Die EchoSOS-Leseendpunkte (POC-Suche, `$mdm-everything`) kommen ohne
+   MPI-Indirektion aus, da der klinische Server genau einen Datensatz pro
+   Person hält; der Review-Flow bietet nur noch klinische Patients als
+   Kandidaten an. **Live-Durchstich bestanden:** Zwei Importe derselben
+   Person aus zwei Quellen ergaben einen klinischen Patient mit beiden
+   Observations sowie im MPI zwei Source-Records mit `MATCH`-Links auf
+   einen Golden Record. **Vollständige Python-Testsuite: 450 Tests, nur die
+   sechs bekannten umgebungsbedingten Fehler (clinical_note_builder,
+   refdata) wie in der Baseline.**
+
+**Verbleibende Punkte:**
+
+1. ~~Review-Oberfläche~~ **Erledigt 2026-12-02:** `/mdm-review.html` listet die
+   offenen `POSSIBLE_MATCH`-Links des MPI mit der Demografie beider Seiten
+   und schreibt die fachliche Entscheidung über `$mdm-update-link` zurück
+   (`MATCH` bestätigt, `NO_MATCH` trennt; nur der MPI wird verändert).
+   Backend: `services/mdm_review_service.py` mit
+   `GET/POST /mdm/review/links`. Zugriff erfordert ein Keycloak-Bearer-Token
+   (`MDM_REVIEW_KEYCLOAK_*`-Variablen, Default wie EchoSOS/PMLC); jede
+   Entscheidung wird mit Akteur protokolliert. Live verifiziert: ein
+   provozierter `POSSIBLE_MATCH` wurde gelistet, bestätigt und stand danach
+   als `MATCH`/`MANUAL` im MPI.
+2. ~~Initialer Bestandsabgleich~~ **Erledigt 2026-12-02:**
+   `POST /mdm/review/backfill` (auch als Button auf `/mdm-review.html`)
+   blättert über alle Patient-/Practitioner-/Organization-Ressourcen des
+   klinischen Servers und schreibt die Demografika über den konditionalen
+   Upsert in den MPI; Ressourcen ohne Identifier werden gezählt und
+   übersprungen. Der Abgleich ist wiederholbar (idempotent über das
+   Identifier-Set). Live verifiziert mit einem direkt angelegten
+   Altbestands-Patient.
+
+Ein periodischer, automatischer Abgleich ist bewusst nicht eingerichtet;
+der manuelle Backfill genügt im LAB.
 
 ### Bereinigung der lokalen Datenbank-Dumps 2026-12-01
 

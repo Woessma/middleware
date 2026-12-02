@@ -66,7 +66,12 @@ class EchoSosReviewTests(unittest.TestCase):
         source = {"resourceType": "Patient", "id": "source"}
         golden = {
             "resourceType": "Patient", "id": "golden", "birthDate": "1980-01-01",
+            "identifier": [{"system": "urn:oid:2.16.756.5.32", "value": "7561234567897"}],
             "meta": {"tag": [{"system": MDM_RECORD_STATUS_SYSTEM, "code": "GOLDEN_RECORD"}]},
+        }
+        clinical = {
+            "resourceType": "Patient", "id": "clinical-7", "birthDate": "1980-01-01",
+            "name": [{"family": "Beispiel", "given": ["Max"]}],
         }
         app_client = TestClient(app)
         claims = {"iss": "issuer", "sub": "reviewer", "azp": "client"}
@@ -84,6 +89,7 @@ class EchoSosReviewTests(unittest.TestCase):
                 {"resource": record, "grade": "possible"} for record in (source, golden)
             ]),
             patch(prefix + "find_linked_golden_id", return_value="golden"),
+            patch(prefix + "find_clinical_by_identity", return_value=clinical),
             patch(prefix + "requests.get", return_value=Mock(**{"json.return_value": golden})),
             patch("services.echosos_service._blood_observations", side_effect=lambda _, ref, __: [
                 {"resourceType": "Observation", "subject": {"reference": ref}},
@@ -98,9 +104,9 @@ class EchoSosReviewTests(unittest.TestCase):
             self.assertEqual(review.headers["cache-control"], "no-store")
             data = review.json()
             self.assertEqual(data["code"], "patient_review_required")
-            self.assertEqual([x["patientId"] for x in data["candidates"]], ["golden"])
+            self.assertEqual([x["patientId"] for x in data["candidates"]], ["clinical-7"])
             confirm = {"action": "confirm", "reviewId": data["reviewId"],
-                       "patientId": "golden", "identityVerified": True}
+                       "patientId": "clinical-7", "identityVerified": True}
             self.assertEqual(post({**confirm, "identityVerified": False}).status_code, 400)
             self.assertEqual(post({**confirm, "patientId": "source"}).status_code, 409)
             self.assertEqual(post({**confirm, "sourceUrl": COMPACT_QR_URL}).status_code, 409)
@@ -111,7 +117,7 @@ class EchoSosReviewTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             entries = result.json()["entry"]
             self.assertEqual([e["resource"]["resourceType"] for e in entries], ["Observation"])
-            self.assertEqual(entries[0]["resource"]["subject"]["reference"], "Patient/golden")
+            self.assertEqual(entries[0]["resource"]["subject"]["reference"], "Patient/clinical-7")
             self.assertEqual(post(confirm).status_code, 409)
 
     def test_unauthorized_review_does_not_read_mdm_candidates(self):
@@ -855,7 +861,8 @@ class EchoSosServiceTests(unittest.TestCase):
         with (
             patch("services.echosos_service.extract_echosos_url", return_value=URL),
             patch("services.echosos_service.parse_echosos_data", return_value=data),
-            patch("services.echosos_service.find_mdm_match", return_value=None),
+            patch("services.echosos_service.resolve_mdm_clinical_match", return_value=None),
+            patch("services.echosos_service.feed_mdm_demographics", return_value=None),
             patch("services.echosos_service._existing_resource_id", return_value=None),
             patch("services.echosos_service.validate_coding", return_value={"status": "validated"}),
             patch("services.echosos_service.requests.post") as post,
@@ -876,7 +883,7 @@ class EchoSosServiceTests(unittest.TestCase):
         post.assert_not_called()
         put.assert_not_called()
 
-    def test_import_reuses_existing_mdm_golden_patient(self):
+    def test_import_reuses_existing_clinical_patient(self):
         data = {
             "given": "Max",
             "family": "Beispiel",
@@ -898,7 +905,8 @@ class EchoSosServiceTests(unittest.TestCase):
         with (
             patch("services.echosos_service.extract_echosos_url", return_value=COMPACT_QR_URL),
             patch("services.echosos_service.parse_echosos_data", return_value=data),
-            patch("services.echosos_service.find_mdm_match", return_value=existing),
+            patch("services.echosos_service.resolve_mdm_clinical_match", return_value=existing),
+            patch("services.echosos_service.feed_mdm_demographics", return_value=None),
             patch("services.echosos_service._existing_resource_id", return_value=None),
             patch("services.echosos_service.requests.post") as post,
             patch("services.echosos_service.requests.put") as put,

@@ -136,12 +136,12 @@ class CdaVariantImportTests(unittest.TestCase):
             {"system": "urn:oid:1.2.3", "value": "unapproved"}, approved,
         ]}
         with (
-            patch.object(cda_bundle_service, "find_mdm_match", return_value=None),
+            patch.object(cda_bundle_service, "resolve_mdm_clinical_match", return_value=None),
+            patch.object(cda_bundle_service, "feed_mdm_demographics", return_value=None),
             patch.object(cda_bundle_service, "find_existing_resource_by_identifier") as lookup,
-            patch.object(cda_bundle_service, "find_linked_golden_id", return_value="golden-123"),
         ):
             lookup.return_value = {"id": "source-123", "identifier": [approved]}
-            self.assertEqual(cda_bundle_service._resolve_cda_import_entity(resource), "golden-123")
+            self.assertEqual(cda_bundle_service._resolve_cda_import_entity(resource), "source-123")
             lookup.assert_called_once_with({"resourceType": "Practitioner", "identifier": [approved]})
 
             lookup.reset_mock(side_effect=True)

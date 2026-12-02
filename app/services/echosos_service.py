@@ -15,7 +15,9 @@ import requests
 from config import FHIR_BASE
 from fhir.narrative import ensure_resource_narrative
 from services.patient_service import warn_if_external_patient_duplicate
-from services.fhir_mdm_service import FhirMdmLookupError, find_mdm_match
+from services.fhir_mdm_service import (
+    FhirMdmLookupError, feed_mdm_demographics, resolve_mdm_clinical_match,
+)
 from services.terminology_service import validate_coding
 from terminology.echosos import (
     ECHOSOS_ALLERGENS,
@@ -1149,7 +1151,8 @@ def import_echosos(raw_bytes, content_type=None, author="unknown"):
     )
     patient = _patient_resource(data)
     ensure_resource_narrative(patient)
-    existing = find_mdm_match(patient)
+    existing = resolve_mdm_clinical_match(patient)
+    feed_mdm_demographics(patient)
     return build_echosos_transaction(data, patient, existing, author)
 
 

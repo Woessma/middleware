@@ -8,13 +8,14 @@ import time
 
 import requests
 
-from config import FHIR_BASE, PMLC_KEYCLOAK_ISSUER
+from config import MDM_BASE, PMLC_KEYCLOAK_ISSUER
 from services.echosos_service import (
     _patient_resource, build_echosos_transaction, extract_echosos_url, import_echosos, parse_echosos_data,
 )
+from services.fhir_duplicate_service import FhirResourceMatchConflictError
 from services.fhir_mdm_service import (
     FhirMdmLookupError, FhirMdmMatchConflictError, MDM_RECORD_STATUS_SYSTEM,
-    find_linked_golden_id, find_mdm_matches,
+    find_clinical_by_identity, find_linked_golden_id, find_mdm_matches,
 )
 from services.pmlc_auth_service import authorize_keycloak
 
@@ -32,7 +33,14 @@ def _golden_patient(patient):
 
 
 def _candidates(data):
+    """Reviewable candidates: MPI identities resolved to clinical Patients.
+
+    Der MPI liefert die Identitaetskandidaten; auswaehlbar ist nur, wer als
+    klinischer Patient existiert, denn die bestaetigte patientId wird direkt
+    in der klinischen Transaktion referenziert.
+    """
     by_id = {}
+    seen_goldens = set()
     matches = find_mdm_matches(_patient_resource(data))
     for match in matches:
         resource = match["resource"]
@@ -40,10 +48,11 @@ def _candidates(data):
         if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", candidate_id):
             raise FhirMdmLookupError("Invalid MDM candidate ID")
         golden_id = candidate_id if _golden_patient(resource) else find_linked_golden_id("Patient", candidate_id)
-        if not golden_id or golden_id in by_id:
+        if not golden_id or golden_id in seen_goldens:
             continue
+        seen_goldens.add(golden_id)
         response = requests.get(
-            f"{FHIR_BASE.rstrip('/')}/Patient/{golden_id}",
+            f"{MDM_BASE.rstrip('/')}/Patient/{golden_id}",
             headers={"Accept": "application/fhir+json"}, timeout=10,
         )
         response.raise_for_status()
@@ -54,12 +63,20 @@ def _candidates(data):
         if not isinstance(golden, dict) or golden.get("resourceType") != "Patient" or golden.get("id") != golden_id:
             raise FhirMdmLookupError("Invalid Golden Patient response")
         if _golden_patient(golden) and golden.get("active") is not False:
-            names = golden.get("name") or []
+            try:
+                clinical = find_clinical_by_identity("Patient", golden.get("identifier"))
+            except FhirResourceMatchConflictError as exc:
+                raise FhirMdmMatchConflictError(
+                    "Golden Patient ist keinem eindeutigen klinischen Patient zugeordnet."
+                ) from exc
+            if not clinical or clinical.get("active") is False or not clinical.get("id"):
+                continue
+            names = clinical.get("name") or []
             name = next((n for n in names if n.get("use") == "official"), names[0] if names else {})
-            by_id[golden_id] = {
-                "patientId": golden_id,
+            by_id[clinical["id"]] = {
+                "patientId": clinical["id"],
                 "name": name.get("text") or " ".join([*name.get("given", []), name.get("family", "")]).strip(),
-                "birthDate": golden.get("birthDate"),
+                "birthDate": clinical.get("birthDate"),
             }
     return by_id
 

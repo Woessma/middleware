@@ -683,6 +683,23 @@ nicht gefundener Eintrag blockiert den Import nicht. Nicht als GLN erkennbare
 CHMED16A-Feld `Auth` bezeichnet den Dokumentautor und wird nicht als
 Verordner-GLN verwendet.
 
+### MPI-Review und Bestandsabgleich
+
+Seit der MPI-Trennung klärt `/mdm-review.html` offene `POSSIBLE_MATCH`-Links
+direkt gegen den MPI (`MDM_BASE`). Alle drei Endpunkte erfordern ein
+Keycloak-Bearer-Token (`MDM_REVIEW_KEYCLOAK_*`, Default wie EchoSOS/PMLC):
+
+- `GET /mdm/review/links?resourceType=Patient|Practitioner|Organization`
+  listet offene `POSSIBLE_MATCH`-Links mit der Demografie von Golden Record
+  und Kandidat.
+- `POST /mdm/review/links` mit `{goldenResourceId, sourceResourceId,
+  matchResult: MATCH|NO_MATCH}` schreibt die fachliche Entscheidung ueber
+  `$mdm-update-link` in den MPI; klinische Daten bleiben unveraendert.
+- `POST /mdm/review/backfill` uebertraegt die Demografika des gesamten
+  klinischen Bestands (Patient, Practitioner, Organization) per
+  konditionalem Upsert in den MPI; Ressourcen ohne Identifier werden
+  uebersprungen und gezaehlt. Wiederholbar, kein eingebauter Zeitplan.
+
 ### Refdata-Partner-Export aktualisieren
 
 `POST /admin/api/refdata/refresh` laedt den kompletten Partner-Export

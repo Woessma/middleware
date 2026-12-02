@@ -1,6 +1,6 @@
 # BridgeLink - Project Memory
 
-Stand: 2026-12-01
+Stand: 2026-12-02
 
 ## Verwendung
 
@@ -11,6 +11,66 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 [HAPI MDM](hapi-mdm.md). Ältere Einträge nur heranziehen, wenn sie für die
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
+
+## 2026-12-02: MPI-Trennung, Review-UI und erster Produktivdurchlauf
+
+### Wiedereinstieg nach Tagesabschluss
+
+1. Die vollständige Prüfung der zehn CDA-EPIC-CH-Core-Profile im neuen
+   klinischen Server steht aus; bisher wurde nur das Patient-Profil und der
+   erfolgreiche Echtimport geprüft.
+2. `iso21090-codedString|5.3.0-ballot-tc1` liegt nur in der Datenbank und
+   muss nach jedem leeren Neuaufbau des klinischen Servers erneut per
+   `PUT /fhir/StructureDefinition/iso21090-codedString` aus
+   `husky-validator/src/main/resources/definitions/` eingespielt werden.
+3. Nach dem BridgeLink-Import von Revision 117 den frischen Export wieder
+   nach `bridgelink/aktuell/` legen, damit Repo und Live deckungsgleich
+   bleiben.
+4. Ein periodischer MPI-Bestandsabgleich ist bewusst nicht eingerichtet;
+   bei Bedarf den manuellen Backfill über `/mdm-review.html` nutzen.
+
+### Tagesprotokoll
+
+- **LAB-Neuaufbau als Zweiserver-Architektur** auf ausdrückliche Freigabe:
+  `hapi-mpi` (Port 8091, DB `omni_mpi_lab`, MDM `ch-golden-v1`) und
+  `hapi-fhir` (Port 8090, DB `omni_fhir_lab`, MDM aus, CH Core 6.0.0/CH Term
+  3.3.0), beide `hapiproject/hapi:latest` ohne Projektions-Extension. Alte
+  DB `omni_hapi_lab_7f013e430432`, Volume und Container entfernt. MPI-Smoke
+  (AHV-MATCH, Golden, `$mdm-match` certain) bestanden.
+- **Middleware auf `MDM_BASE` umgestellt** (`http://hapi-mpi:8080/fhir`,
+  Fallback `FHIR_BASE`); `/admin/api/overview` prüft jetzt auch `mdm`.
+- **Demografie-Feed und Ende des Golden-Rewritings:**
+  `feed_mdm_demographics` (konditionaler Upsert über das gesamte
+  Identifier-Set) und `resolve_mdm_clinical_match` (MPI-Identität →
+  klinischer Datensatz über vereinigte Business-Identifier). Importpfade,
+  CDA-Entity-Auflösung und EchoSOS referenzieren nur noch klinische IDs;
+  EchoSOS-Lesepfade und Review-Kandidaten ohne MPI-Indirektion. Live-
+  Durchstich: zwei Quellen -> ein klinischer Patient, zwei MPI-Sources mit
+  `MATCH`-Links.
+- **Review-UI und Bestandsabgleich:** `/mdm-review.html` mit
+  `GET/POST /mdm/review/links` (POSSIBLE_MATCH listen, per
+  `$mdm-update-link` entscheiden) und `POST /mdm/review/backfill`;
+  Keycloak-Bearer-Pflicht (`MDM_REVIEW_KEYCLOAK_*`). Live verifiziert:
+  provozierter POSSIBLE_MATCH gelistet, bestätigt, danach `MATCH`/`MANUAL`.
+- **BridgeLink-Dispatcher:** Import-Datei Revision 117 erstellt
+  (Live-Stand 116 plus wiederhergestellte strenge HAPI-Response-Validierung
+  `markHapiEmbeddedFailure`) und im Live-System deployt.
+- **Erster CDA-EPIC-Echtimport über die neue Architektur:** Erst HTTP 422
+  (fehlendes `iso21090-codedString` nach leerem Neuaufbau, kein HAPI-Write),
+  nach Wiedereinspielen der Definition erfolgreich: Patient mit AHV- und
+  EPIC-Identifier im klinischen Server, MPI automatisch mit Source+Golden
+  je Patient/Practitioner/Organization befüllt. **Re-Import idempotent:**
+  nur `200 OK`-Updates, null exakte Dubletten über alle Ressourcentypen,
+  MPI unverändert.
+- **Testsuite: 458 Python-Tests**, ausschliesslich die sechs bekannten
+  umgebungsbedingten Fehler (clinical_note_builder, refdata) wie in der
+  Baseline. Acht neue Tests für Review/Backfill.
+- CloudBeaver: Leserechte für `cb_ict` auf beiden neuen DBs; Verbindung
+  muss auf `omni_fhir_lab`/`omni_mpi_lab` zeigen (alte DB `fhir` existiert
+  nicht mehr).
+- Aufräumen: leere Docker-Mountpoint-Artefakte in `app/` entfernt,
+  versehentlich leer committete `app/keycloak-auth.js` aus dem Repo
+  entfernt (die ausgelieferte Datei liegt im Repo-Root).
 
 ## 2026-12-01: MDM-Recovery und Worker-Status
 

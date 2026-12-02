@@ -3,7 +3,7 @@
   <nextMetaDataId>5</nextMetaDataId>
   <name>api_route_dispatcher</name>
   <description>Central OmniLink API Gateway</description>
-  <revision>114</revision>
+  <revision>117</revision>
   <sourceConnector version="26.3.1">
     <metaDataId>0</metaDataId>
     <name>sourceConnector</name>
@@ -11,19 +11,22 @@
       <pluginProperties>
         <com.mirth.connect.plugins.httpauth.javascript.JavaScriptHttpAuthProperties version="26.3.1">
   <authType>JAVASCRIPT</authType>
-          <script>var method = String(sourceMap.get('method') || '').toUpperCase();
-var path = String(sourceMap.get('uri') || '').split('?')[0].toLowerCase();
+          <script>var method = String(sourceMap.get(&apos;method&apos;) || &apos;&apos;).toUpperCase();
+var path = String(sourceMap.get(&apos;uri&apos;) || &apos;&apos;).split(&apos;?&apos;)[0].toLowerCase();
 
-if (method === 'GET' &amp;&amp; path === '/v1/.well-known/jwks.json') {
+if (method === &apos;GET&apos; &amp;&amp; path === &apos;/v1/.well-known/jwks.json&apos;) {
     return true;
 }
 
-if (method === 'OPTIONS') {
-    var headers = sourceMap.get('headers');
+if (method === &apos;OPTIONS&apos;) {
+    var headers = sourceMap.get(&apos;headers&apos;);
     return headers != null
-        &amp;&amp; String(headers.getHeader('Origin') || '') === 'https://middleware.local.omnilink.ch'
-        &amp;&amp; /^(GET|POST)$/.test(String(headers.getHeader('Access-Control-Request-Method') || ''));
+        &amp;&amp; String(headers.getHeader(&apos;Origin&apos;) || &apos;&apos;) === &apos;https://middleware.local.omnilink.ch&apos;
+        &amp;&amp; /^(GET|POST)$/.test(
+            String(headers.getHeader(&apos;Access-Control-Request-Method&apos;) || &apos;&apos;)
+        );
 }
+
 return omniLinkJwtAuthenticate();</script>
         </com.mirth.connect.plugins.httpauth.javascript.JavaScriptHttpAuthProperties>
       </pluginProperties>
@@ -56,19 +59,27 @@ return omniLinkJwtAuthenticate();</script>
       <responseHeaders class="linked-hash-map">
         <entry>
           <string>Access-Control-Allow-Origin</string>
-          <list><string>https://middleware.local.omnilink.ch</string></list>
+          <list>
+            <string>https://middleware.local.omnilink.ch</string>
+          </list>
         </entry>
         <entry>
           <string>Access-Control-Allow-Methods</string>
-          <list><string>GET, POST, OPTIONS</string></list>
+          <list>
+            <string>GET, POST, OPTIONS</string>
+          </list>
         </entry>
         <entry>
           <string>Access-Control-Allow-Headers</string>
-          <list><string>Authorization, Content-Type, Accept</string></list>
+          <list>
+            <string>Authorization, Content-Type, Accept</string>
+          </list>
         </entry>
         <entry>
           <string>Vary</string>
-          <list><string>Origin</string></list>
+          <list>
+            <string>Origin</string>
+          </list>
         </entry>
       </responseHeaders>
       <responseHeadersVariable></responseHeadersVariable>
@@ -1044,7 +1055,7 @@ return;</undeployScript>
     <metadata>
       <enabled>true</enabled>
       <lastModified>
-        <time>1793804461023</time>
+        <time>1794212414271</time>
         <timezone>Europe/Zurich</timezone>
       </lastModified>
       <pruningSettings>
@@ -1057,9 +1068,9 @@ return;</undeployScript>
       <codeTemplateLibrary version="26.3.1">
         <id>9f793691-429e-4e16-b25e-eaa4de70841d</id>
         <name>OL_CORE</name>
-        <revision>2</revision>
+        <revision>5</revision>
         <lastModified>
-          <time>1793787161578</time>
+          <time>1794212292947</time>
           <timezone>UTC</timezone>
         </lastModified>
         <description>OmniLink HTTP helpers, version 1. No JWT validation, routing or clinical processing. Explicit arguments; no globalMap or payload logging.</description>
@@ -1192,9 +1203,9 @@ return;</undeployScript>
           <codeTemplate version="26.3.1">
             <id>371588fc-7b6e-470f-9778-bb08afebf38b</id>
             <name>olRouteApply</name>
-            <revision>1</revision>
+            <revision>4</revision>
             <lastModified>
-              <time>1793787161598</time>
+              <time>1793803727084</time>
               <timezone>UTC</timezone>
             </lastModified>
             <contextSet>
@@ -1297,9 +1308,9 @@ return;</undeployScript>
           <codeTemplate version="26.3.1">
             <id>2988effe-c16e-4e0a-877d-ae2c1190638e</id>
             <name>olRouteResolve</name>
-            <revision>1</revision>
+            <revision>3</revision>
             <lastModified>
-              <time>1793787161588</time>
+              <time>1794212292962</time>
               <timezone>UTC</timezone>
             </lastModified>
             <contextSet>
@@ -1454,7 +1465,7 @@ return;</undeployScript>
     var KeyFactory = Packages.java.security.KeyFactory;
     var RSAPublicKeySpec = Packages.java.security.spec.RSAPublicKeySpec;
     var BigInteger = Packages.java.math.BigInteger;
-
+    
 
     function reject(reason) {
         logger.warn(&apos;JWT Auth abgelehnt: &apos; + reason);
@@ -1467,63 +1478,63 @@ return;</undeployScript>
         return JSON.parse(String(text));
     }
 
-    function readUrl(url) {
-
-        var HttpClients =
-            Packages.org.apache.http.impl.client.HttpClients;
-
-        var HttpGet =
-            Packages.org.apache.http.client.methods.HttpGet;
-
-        var RequestConfig =
-            Packages.org.apache.http.client.config.RequestConfig;
-
-        var EntityUtils =
-            Packages.org.apache.http.util.EntityUtils;
-
-        var config = RequestConfig
-            .custom()
-            .setConnectTimeout(3000)
-            .setSocketTimeout(3000)
-            .setConnectionRequestTimeout(3000)
-            .build();
-
-        var client = HttpClients
-            .custom()
-            .setDefaultRequestConfig(config)
-            .build();
-
-        var request = new HttpGet(String(url));
-        request.setHeader(&apos;Accept&apos;, &apos;application/json&apos;);
-
-        var response = null;
-
-        try {
-            response = client.execute(request);
-
-            var status =
-                response.getStatusLine().getStatusCode();
-
-            if (status &lt; 200 || status &gt;= 300) {
-                throw &apos;JWKS HTTP Fehler: &apos; + status;
-            }
-
-            return String(
-                EntityUtils.toString(
-                    response.getEntity(),
-                    StandardCharsets.UTF_8
-                )
-            );
-
-        } finally {
-
-            if (response != null) {
-                response.close();
-            }
-
-            client.close();
-        }
-    }
+	function readUrl(url) {
+	
+	    var HttpClients =
+	        Packages.org.apache.http.impl.client.HttpClients;
+	
+	    var HttpGet =
+	        Packages.org.apache.http.client.methods.HttpGet;
+	
+	    var RequestConfig =
+	        Packages.org.apache.http.client.config.RequestConfig;
+	
+	    var EntityUtils =
+	        Packages.org.apache.http.util.EntityUtils;
+	
+	    var config = RequestConfig
+	        .custom()
+	        .setConnectTimeout(3000)
+	        .setSocketTimeout(3000)
+	        .setConnectionRequestTimeout(3000)
+	        .build();
+	
+	    var client = HttpClients
+	        .custom()
+	        .setDefaultRequestConfig(config)
+	        .build();
+	
+	    var request = new HttpGet(String(url));
+	    request.setHeader(&apos;Accept&apos;, &apos;application/json&apos;);
+	
+	    var response = null;
+	
+	    try {
+	        response = client.execute(request);
+	
+	        var status =
+	            response.getStatusLine().getStatusCode();
+	
+	        if (status &lt; 200 || status &gt;= 300) {
+	            throw &apos;JWKS HTTP Fehler: &apos; + status;
+	        }
+	
+	        return String(
+	            EntityUtils.toString(
+	                response.getEntity(),
+	                StandardCharsets.UTF_8
+	            )
+	        );
+	
+	    } finally {
+	
+	        if (response != null) {
+	            response.close();
+	        }
+	
+	        client.close();
+	    }
+	}
 
     function getJwks(forceRefresh) {
         var cacheKey = &apos;omnilink.jwt.jwks&apos;;
@@ -1660,15 +1671,15 @@ return;</undeployScript>
          * Bei Mirth/BridgeLink ist der Header-Container das Objekt
          * unter sourceMap[&quot;headers&quot;].
          */
-       var authorization = headers.getHeader(&apos;Authorization&apos;);
+ 	   var authorization = headers.getHeader(&apos;Authorization&apos;);
 
-       if (authorization == null) {
-            authorization = headers.getHeader(&apos;authorization&apos;);
-       }
+	   if (authorization == null) {
+		    authorization = headers.getHeader(&apos;authorization&apos;);
+	   }
         logger.info(
-              &apos;Authorization Header vorhanden=&apos; +
-              (authorization != null)
-       );
+    		  &apos;Authorization Header vorhanden=&apos; +
+    		  (authorization != null)
+	   );
         if (authorization == null ||
             String(authorization).trim() === &apos;&apos;) {
             return reject(&apos;Authorization Header fehlt&apos;);

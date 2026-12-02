@@ -93,9 +93,9 @@ from services.fhir_duplicate_service import (
     find_existing_resource_by_identifier,
 )
 from services.fhir_mdm_service import (
-    find_linked_golden_id,
-    find_mdm_match,
+    feed_mdm_demographics,
     make_mdm_same_patient_matcher,
+    resolve_mdm_clinical_match,
 )
 from services.cda_technical_identity import attach_cda_technical_source_identifier
 
@@ -132,7 +132,8 @@ def _cda_provider_identifiers(resource: dict) -> list[dict]:
 
 
 def _resolve_cda_import_entity(resource: dict) -> str | None:
-    match = find_mdm_match(resource)
+    match = resolve_mdm_clinical_match(resource)
+    feed_mdm_demographics(resource)
     if match is not None:
         return match["id"]
 
@@ -157,7 +158,7 @@ def _resolve_cda_import_entity(resource: dict) -> str | None:
     }
     if not any((item["system"], item["value"]) in stored_identifiers for item in identifiers):
         raise FhirDuplicateLookupError(f"{resource_type} CDA identifier search returned no exact identifier")
-    return find_linked_golden_id(resource_type, existing["id"]) or existing["id"]
+    return existing["id"]
 
 
 def _cda_document_resource_id(resource_type: str, document_hash: str) -> str:
@@ -727,8 +728,9 @@ def cda_to_fhir_bundle(
         "organization_id": organization_id,
     }
     section_resource_references = []
-    # MDM-aware comparison so a Procedure already stored under an MDM-linked
-    # source/golden Patient is recognized instead of reported as ambiguous.
+    # Nach der MPI-Trennung referenzieren klinische Ressourcen nur noch
+    # klinische Patients; eine bereits gespeicherte Procedure zaehlt nur bei
+    # identischer Patient-Referenz als dieselbe.
     same_procedure_patient = (
         make_mdm_same_patient_matcher() if resolve_existing else None
     )
