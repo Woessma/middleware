@@ -1,0 +1,37 @@
+# Podman-Quadlet fuer den klinischen FHIR-Server (FHIR-Server-VM).
+# Ablage: /etc/containers/systemd/hapi-fhir.container
+# Konfiguration: /etc/omnilink/hapi-fhir/application.yaml
+#   (aus application.yaml.example, Eigentuemer UID 65532, Modus 0600)
+# Nach dem ersten Start zwingend das Seeding ausfuehren:
+#   deploy/seed/seed-iso21090.sh http://localhost:8080/fhir
+
+[Unit]
+Description=OmniLink klinischer HAPI FHIR Server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=docker.io/hapiproject/hapi:latest
+ContainerName=hapi-fhir
+PublishPort=8080:8080
+Memory=1536m
+
+Environment=JAVA_TOOL_OPTIONS=-Xmx768m
+# MDM bleibt hier deaktiviert; Identitaet liegt beim MPI.
+Environment=hapi.fhir.implementationguides.ch-core.name=ch.fhir.ig.ch-core
+Environment=hapi.fhir.implementationguides.ch-core.version=6.0.0
+Environment=hapi.fhir.implementationguides.ch-core.installMode=STORE_AND_INSTALL
+Environment=hapi.fhir.implementationguides.ch-term.name=ch.fhir.ig.ch-term
+Environment=hapi.fhir.implementationguides.ch-term.version=3.3.0
+Environment=hapi.fhir.implementationguides.ch-term.installMode=STORE_AND_INSTALL
+Environment=HAPI_FHIR_REUSE_CACHED_SEARCH_RESULTS_MILLIS=60000
+
+Volume=hapi-fhir-data:/data/hapi
+Volume=/etc/omnilink/hapi-fhir/application.yaml:/app/config/application.yaml:ro,Z
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

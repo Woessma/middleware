@@ -1,0 +1,208 @@
+{
+  "version": "ch-golden-v1",
+  "mdmTypes": [
+    "Patient",
+    "Practitioner",
+    "Organization"
+  ],
+  "candidateSearchParams": [
+    {
+      "resourceType": "Patient",
+      "searchParams": [
+        "identifier"
+      ]
+    },
+    {
+      "resourceType": "Patient",
+      "searchParams": [
+        "family",
+        "birthdate"
+      ]
+    },
+    {
+      "resourceType": "Patient",
+      "searchParams": [
+        "given",
+        "birthdate"
+      ]
+    },
+    {
+      "resourceType": "Patient",
+      "searchParams": [
+        "phone"
+      ]
+    },
+    {
+      "resourceType": "Practitioner",
+      "searchParams": [
+        "identifier"
+      ]
+    },
+    {
+      "resourceType": "Practitioner",
+      "searchParams": [
+        "family",
+        "given"
+      ]
+    },
+    {
+      "resourceType": "Organization",
+      "searchParams": [
+        "identifier"
+      ]
+    },
+    {
+      "resourceType": "Organization",
+      "searchParams": [
+        "name"
+      ]
+    }
+  ],
+  "candidateFilterSearchParams": [
+    {
+      "resourceType": "Practitioner",
+      "searchParam": "active",
+      "fixedValue": "true"
+    },
+    {
+      "resourceType": "Organization",
+      "searchParam": "active",
+      "fixedValue": "true"
+    }
+  ],
+  "matchFields": [
+    {
+      "name": "patient-ahvn13",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:oid:2.16.756.5.32"
+      }
+    },
+    {
+      "name": "patient-epic-id",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "https://epic.example.ch/fhir/sid/patient-id"
+      }
+    },
+    {
+      "name": "patient-luks-id",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "https://luks.example.ch/fhir/sid/patient-id"
+      }
+    },
+    {
+      "name": "patient-birthdate",
+      "resourceType": "Patient",
+      "resourcePath": "birthDate",
+      "matcher": {
+        "algorithm": "STRING"
+      }
+    },
+    {
+      "name": "patient-firstname-similar",
+      "resourceType": "Patient",
+      "resourcePath": "name.given",
+      "similarity": {
+        "algorithm": "JARO_WINKLER",
+        "matchThreshold": 0.92
+      }
+    },
+    {
+      "name": "patient-lastname-similar",
+      "resourceType": "Patient",
+      "resourcePath": "name.family",
+      "similarity": {
+        "algorithm": "JARO_WINKLER",
+        "matchThreshold": 0.94
+      }
+    },
+    {
+      "name": "patient-phone",
+      "resourceType": "Patient",
+      "resourcePath": "telecom.value",
+      "matcher": {
+        "algorithm": "NUMERIC"
+      }
+    },
+    {
+      "name": "patient-postalcode",
+      "resourceType": "Patient",
+      "resourcePath": "address.postalCode",
+      "matcher": {
+        "algorithm": "STRING"
+      }
+    },
+    {
+      "name": "practitioner-gln",
+      "resourceType": "Practitioner",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:oid:2.51.1.3"
+      }
+    },
+    {
+      "name": "practitioner-family",
+      "resourceType": "Practitioner",
+      "resourcePath": "name.family",
+      "similarity": {
+        "algorithm": "JARO_WINKLER",
+        "matchThreshold": 0.95
+      }
+    },
+    {
+      "name": "practitioner-given",
+      "resourceType": "Practitioner",
+      "resourcePath": "name.given",
+      "similarity": {
+        "algorithm": "JARO_WINKLER",
+        "matchThreshold": 0.95
+      }
+    },
+    {
+      "name": "organization-gln",
+      "resourceType": "Organization",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:oid:2.51.1.3"
+      }
+    },
+    {
+      "name": "organization-name",
+      "resourceType": "Organization",
+      "resourcePath": "name",
+      "similarity": {
+        "algorithm": "JARO_WINKLER",
+        "matchThreshold": 0.95
+      }
+    }
+  ],
+  "matchResultMap": {
+    "patient-ahvn13": "MATCH",
+    "patient-epic-id": "MATCH",
+    "patient-luks-id": "MATCH",
+    "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-phone": "MATCH",
+    "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-postalcode": "POSSIBLE_MATCH",
+    "patient-firstname-similar,patient-lastname-similar,patient-birthdate": "POSSIBLE_MATCH",
+    "patient-lastname-similar,patient-birthdate,patient-phone": "POSSIBLE_MATCH",
+    "patient-firstname-similar,patient-birthdate,patient-phone": "POSSIBLE_MATCH",
+    "practitioner-gln": "MATCH",
+    "practitioner-family,practitioner-given": "POSSIBLE_MATCH",
+    "organization-gln": "MATCH",
+    "organization-name": "POSSIBLE_MATCH"
+  },
+  "eidSystems": {
+    "Patient": "urn:oid:2.16.756.5.32",
+    "Practitioner": "urn:oid:2.51.1.3",
+    "Organization": "urn:oid:2.51.1.3"
+  }
+}

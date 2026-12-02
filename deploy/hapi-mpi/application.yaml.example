@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    # Daten-VM; Rolle fhir_mpi ist Owner von omni_mpi (kein Superuser).
+    url: "jdbc:postgresql://CHANGE_ME_DB_HOST:5432/omni_mpi"
+    username: "fhir_mpi"
+    password: "CHANGE_ME_MPI"
+    driverClassName: org.postgresql.Driver
+
+  jpa:
+    properties:
+      hibernate:
+        dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+        search:
+          enabled: false

@@ -1,0 +1,34 @@
+# Podman-Quadlet fuer den MPI (MPI-VM).
+# Ablage: /etc/containers/systemd/hapi-mpi.container
+# Konfiguration: /etc/omnilink/hapi-mpi/application.yaml (UID 65532, 0600)
+#                /etc/omnilink/hapi-mpi/mdm-rules.json (ch-golden-v1)
+#
+# WICHTIG: Der MPI ist ausschliesslich aus dem Applikations-Netz erreichbar
+# (Middleware, Integration Engine). Kein Routing ueber Reverse Proxy oder
+# Gateway; Firewall-Regel entsprechend setzen.
+
+[Unit]
+Description=OmniLink MPI (HAPI FHIR MDM)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=docker.io/hapiproject/hapi:latest
+ContainerName=hapi-mpi
+PublishPort=8080:8080
+Memory=1280m
+
+Environment=JAVA_TOOL_OPTIONS=-Xmx640m
+Environment=hapi.fhir.mdm_enabled=true
+Environment=hapi.fhir.mdm_rules_json_location=file:/app/config/mdm-rules.json
+
+Volume=hapi-mpi-data:/data/hapi
+Volume=/etc/omnilink/hapi-mpi/application.yaml:/app/config/application.yaml:ro,Z
+Volume=/etc/omnilink/hapi-mpi/mdm-rules.json:/app/config/mdm-rules.json:ro,Z
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

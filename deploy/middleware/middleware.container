@@ -1,0 +1,34 @@
+# Podman-Quadlet fuer die Python-Middleware (Middleware-VM).
+# Ablage: /etc/containers/systemd/middleware.container
+#
+# Vorbereitung auf der VM:
+# 1. Repo klonen und Image bauen:
+#      podman build -t omnilink/middleware:latest /opt/python-middleware
+# 2. /etc/omnilink/middleware.env aus .env.example erstellen (Werte der
+#    Umgebung; FHIR_BASE und MDM_BASE auf die internen VM-Hostnamen).
+# 3. EPIC-Public-Key nach /etc/omnilink/epic/epic-public.pem legen.
+# 4. Nach dem Start Refdata-/Mapping-Daten initial befuellen
+#    (POST /admin/api/refdata/refresh).
+
+[Unit]
+Description=OmniLink Python-Middleware
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/omnilink/middleware:latest
+ContainerName=python-middleware
+PublishPort=8000:8000
+
+EnvironmentFile=/etc/omnilink/middleware.env
+
+Volume=omnilink-vacd:/var/lib/omnilink/vacd
+Volume=omnilink-refdata:/var/lib/omnilink/refdata
+Volume=omnilink-emediplan:/var/lib/omnilink/emediplan
+Volume=/etc/omnilink/epic/epic-public.pem:/run/epic/epic-public.pem:ro,Z
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
