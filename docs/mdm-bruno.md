@@ -10,19 +10,26 @@ ausschliesslich aus dem Applikations-Netz.
 
 ```
 vars {
-  mpi: http://10.20.30.212:9081/fhir
+  mpi: https://mpi.local.omnilink.ch/fhir
   mpi_direkt: http://10.20.30.212:8091/fhir
   middleware: http://10.20.30.212:8000
 }
 ```
 
-**Empfohlener Weg: über BridgeLink.** Der Channel `FHIR-MPI Proxy`
-(Import-Datei `bridgelink/FHIR-MPI Proxy.xml`, Port 9081) ist das
-Gegenstück zum bestehenden `FHIR-HAPI Proxy` (Port 9080 → klinischer
-Server) und erlaubt nur GET sowie `POST $mdm-match` — `$mdm-update-link`
-und `$mdm-clear` sind am Proxy gesperrt, Entscheide laufen über die
-Review-Seite. `mpi_direkt` (Port 8091) umgeht BridgeLink und bleibt für
-Admin-Zwecke im LAB.
+**Empfohlener Weg:** `https://mpi.local.omnilink.ch/fhir` (Caddy →
+BridgeLink-Channel `FHIR-MPI Proxy`, Import-Datei
+`bridgelink/FHIR-MPI Proxy.xml`). Der Proxy erlaubt nur GET sowie
+`POST $mdm-match` — `PUT/PATCH/DELETE`, `$mdm-update-link`, `$mdm-clear`
+und `POST Patient` antworten mit 405 + OperationOutcome; Entscheide
+laufen über die Review-Seite. `mpi_direkt` (Port 8091) umgeht BridgeLink
+und bleibt für Admin-Zwecke im LAB.
+
+**Achtung Pipe-Zeichen:** In Query-Parametern (`identifier=sys|wert`,
+`_tag=system|code`) muss das `|` über die BridgeLink-Proxys als `%7C`
+encodiert werden (Bruno/Browser machen das bei Nutzung der
+Query-Parameter-Felder automatisch; in handgeschriebenen URLs und curl
+selbst encodieren). Direktzugriffe auf `mpi_direkt` tolerieren auch das
+rohe `|`.
 
 ## 1) Alle bestätigten Links anzeigen
 
@@ -96,8 +103,8 @@ Feed und Match automatisch und verwirft prüfziffernfalsche Nummern.
 ## 5) Golden Records ansehen
 
 - Einzeln: GET `{{mpi}}/Patient/{goldenId}`
-- Alle Golden Records:
-  GET `{{mpi}}/Patient?_tag=http://hapifhir.io/fhir/NamingSystem/mdm-record-status|GOLDEN_RECORD`
+- Alle Golden Records (Pipe als `%7C`):
+  GET `{{mpi}}/Patient?_tag=http%3A%2F%2Fhapifhir.io%2Ffhir%2FNamingSystem%2Fmdm-record-status%7CGOLDEN_RECORD`
 
 ## 6) Entscheidung schreiben: $mdm-update-link
 
@@ -139,10 +146,13 @@ curl -X POST "http://10.20.30.212:8091/fhir/\$mdm-match" \
 
 - Der MPI hält nur Demografie, Identifier und Links — klinische Daten
   liegen ausschliesslich auf dem klinischen Server
-  (`:9080` via BridgeLink bzw. `:8090` direkt).
-- Beide BridgeLink-Proxys (`:9080`, `:9081`) laufen im LAB ohne
-  Authentisierung (AuthType NONE) — nur im LAN verwenden; in der
-  Zielumgebung sind sie nicht öffentlich.
+  (`https://fhir.local.omnilink.ch/fhir` via BridgeLink bzw. `:8090`
+  direkt).
+- Die BridgeLink-Proxys laufen im LAB ohne Authentisierung — nur im
+  LAN/VPN verwenden; in der Zielumgebung sind sie nicht öffentlich.
+- Unter `mpi.local.omnilink.ch` lief bis 2026-12-03 das alte JeMPI;
+  der Vhost zeigt jetzt auf den MPI-Proxy. Die JeMPI-Ausmusterung auf
+  inf01 ist noch offen.
 - Schreibende Tests bitte nur mit synthetischen Patienten; danach
   aufräumen (`$mdm-clear` wirkt global — nicht auf dem gefüllten MPI
   verwenden, stattdessen Review-Entscheid oder gezieltes DELETE).
