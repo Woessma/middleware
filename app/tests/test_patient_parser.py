@@ -79,3 +79,26 @@ def test_parse_mwo_patient_includes_participant_contact():
 	assert len(contact.identifiers) == 1
 	assert contact.identifiers[0].system == "urn:oid:1.2.840.114350.1.13.521.2.7.2.827665"
 	assert contact.identifiers[0].value == "519870"
+
+def test_parse_patient_normalizes_dotted_ahvn13():
+	xml = (
+		'<ClinicalDocument xmlns="urn:hl7-org:v3"><recordTarget><patientRole>'
+		'<id root="2.16.756.5.32" extension="756.1234.5678.97"/>'
+		'<id root="1.2.3.4" extension="ABC.123"/>'
+		'<patient><name><family>Test</family></name></patient>'
+		'</patientRole></recordTarget></ClinicalDocument>'
+	)
+
+	patient = parse_patient(ET.fromstring(xml))
+
+	ahv = next(
+		identifier for identifier in patient.identifiers
+		if identifier.system == "urn:oid:2.16.756.5.32"
+	)
+	assert ahv.value == "7561234567897"
+	assert patient.ahvn13 == "7561234567897"
+	other = next(
+		identifier for identifier in patient.identifiers
+		if identifier.system == "urn:oid:1.2.3.4"
+	)
+	assert other.value == "ABC.123"

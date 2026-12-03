@@ -1,3 +1,4 @@
+import re
 import xml.etree.ElementTree as ET
 from parser.cda.constants import NS
 from fhir.fhir_helpers import oid_to_fhir_system
@@ -387,6 +388,14 @@ def parse_patient(root: ET.Element) -> PatientData:
 
         root_oid = identifier.attrib.get("root")
         extension = identifier.attrib.get("extension")
+
+        # Grundsatz: AHVN13 immer ohne Punkte/Leerzeichen (13 Ziffern).
+        # Werte ohne AHVN13-Form bleiben unveraendert; die Pruefziffern-
+        # Validierung uebernimmt der MPI-Feed.
+        if root_oid == "2.16.756.5.32" and extension:
+            normalized = re.sub(r"[.\s]", "", extension)
+            if re.fullmatch(r"756\d{10}", normalized):
+                extension = normalized
 
         if extension:
 

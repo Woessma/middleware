@@ -45,6 +45,29 @@ _MPI_IDENTIFIER_BLOCKPATTERN = re.compile(
 AHVN13_SYSTEM = "urn:oid:2.16.756.5.32"
 
 
+def normalize_ahvn13_format(value: str) -> str:
+    """Grundsatz: AHVN13 immer ohne Punkte/Leerzeichen (13 Ziffern).
+
+    Reine Schreibweisen-Normalisierung für alle Schreibpfade. Werte, die
+    auch bereinigt keine AHVN13-Form haben, bleiben unverändert; die
+    Prüfziffern-Validierung bleibt Sache des MPI-Feeds.
+    """
+    if not isinstance(value, str):
+        return value
+    digits = re.sub(r"[.\s]", "", value)
+    return digits if re.fullmatch(r"756\d{10}", digits) else value
+
+
+def normalize_resource_ahvn13(resource: dict) -> None:
+    """Normalisiert AHVN13-Identifier einer Ressource in-place."""
+    identifiers = resource.get("identifier")
+    if isinstance(identifiers, dict):
+        identifiers = [identifiers]
+    for item in identifiers or []:
+        if isinstance(item, dict) and item.get("system") == AHVN13_SYSTEM:
+            item["value"] = normalize_ahvn13_format(item.get("value"))
+
+
 def _normalized_ahvn13(value: str) -> str | None:
     """AHVN13 auf 13 Ziffern normalisieren und EAN-13-Prüfziffer validieren.
 
@@ -487,6 +510,10 @@ def reconcile_mdm_resources(bundle: dict):
         resource_type = resource.get("resourceType")
         if resource_type not in MDM_RESOURCE_TYPES:
             continue
+
+        # Grundsatz: AHVN13 im Importbundle immer ohne Punkte, damit der
+        # klinische Server dieselbe Schreibweise wie der MPI traegt.
+        normalize_resource_ahvn13(resource)
 
         existing = resolve_mdm_clinical_match(resource)
         feed_mdm_demographics(resource)

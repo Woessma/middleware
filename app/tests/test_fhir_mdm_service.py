@@ -12,6 +12,7 @@ from services.fhir_mdm_service import (
     find_mdm_match,
     find_mdm_matches,
     make_mdm_same_patient_matcher,
+    normalize_ahvn13_format,
     reconcile_mdm_resources,
     resolve_mdm_clinical_match,
 )
@@ -442,6 +443,25 @@ class MpiFeedAndResolutionTests(unittest.TestCase):
             )
         )
         search.assert_not_called()
+
+    def test_ahvn13_format_normalization_is_write_path_wide(self):
+        self.assertEqual(normalize_ahvn13_format("756.1234.5678.97"), "7561234567897")
+        # Format-Normalisierung auch bei falscher Pruefziffer (Validitaet prueft der MPI-Feed)
+        self.assertEqual(normalize_ahvn13_format("756.4231.6587.09"), "7564231658709")
+        self.assertEqual(normalize_ahvn13_format("keine-ahv"), "keine-ahv")
+
+    @patch("services.fhir_mdm_service.feed_mdm_demographics")
+    @patch("services.fhir_mdm_service.resolve_mdm_clinical_match", return_value=None)
+    def test_reconcile_normalizes_ahvn13_in_bundle(self, resolve, feed):
+        patient = {
+            "resourceType": "Patient",
+            "identifier": [{"system": "urn:oid:2.16.756.5.32", "value": "756.1234.5678.97"}],
+        }
+        bundle = {"resourceType": "Bundle", "entry": [{"resource": patient}]}
+
+        reconcile_mdm_resources(bundle)
+
+        self.assertEqual(patient["identifier"][0]["value"], "7561234567897")
 
 
     @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
