@@ -72,6 +72,24 @@
       font-size: 0.8rem;
     }
     .srcpick { display: flex; gap: 1rem; flex-wrap: wrap; font-weight: 400; }
+    .overview {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.5rem;
+      margin: 0.8rem 0;
+    }
+    .tile {
+      border: 1px solid #d6dce5;
+      border-radius: 0.35rem;
+      padding: 0.6rem;
+      background: #fff;
+    }
+    .tile strong { display: block; font-size: 1.15rem; overflow-wrap: anywhere; }
+    .tile span { display: block; color: #5b6b82; font-size: 0.78rem; }
+    .tablesec { margin-top: 1rem; }
+    .tablesec h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+    .tablesec .wrap { max-width: 100%; overflow-x: auto; }
+    .tablesec td, .tablesec th { max-width: 14rem; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
@@ -122,7 +140,12 @@
     <p id="fetch-title" class="muted"></p>
     <p id="fetch-status" class="status" role="status"></p>
     <div id="fetch-summary"></div>
-    <div id="fetch-table"></div>
+    <div id="fetch-overview"></div>
+    <div id="fetch-clinical"></div>
+    <details>
+      <summary>Ressourcen je Typ und Quelle</summary>
+      <div id="fetch-table"></div>
+    </details>
     <details>
       <summary>Aggregiertes Bundle (JSON)</summary>
       <pre id="fetch-json"></pre>
@@ -153,6 +176,236 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
       return payload;
+    }
+
+    function codingDisplay(value) {
+      if (!value || typeof value !== "object") return "";
+      const coding = Array.isArray(value.coding) ? value.coding : [];
+      return value.text || coding.map(c => c.display || c.code || "")
+        .filter(Boolean).join(", ");
+    }
+
+    function observationValue(resource) {
+      const key = Object.keys(resource).find(k => /^value[A-Z]/.test(k));
+      if (key) {
+        const item = resource[key];
+        if (item && typeof item === "object") {
+          if (item.value !== undefined) {
+            return [item.value, item.unit || item.code].filter(Boolean).join(" ");
+          }
+          return codingDisplay(item) || item.reference || "";
+        }
+        return item === undefined || item === null ? "" : String(item);
+      }
+      if (Array.isArray(resource.component)) {
+        return resource.component.map(c =>
+          [codingDisplay(c.code), observationValue(c)].filter(Boolean).join(": "))
+          .filter(Boolean).join("; ");
+      }
+      return codingDisplay(resource.dataAbsentReason);
+    }
+
+    function resourceAuthor(resource) {
+      const actors = resource.performer || resource.author || resource.recorder
+        || resource.asserter || resource.informationSource || [];
+      const list = Array.isArray(actors) ? actors : [actors];
+      return list.map(actor => {
+        const ref = actor.actor || actor.individual || actor.member || actor;
+        return ref.display || ref.reference || "";
+      }).filter(Boolean).join("; ");
+    }
+
+    function observationCategory(resource) {
+      const codes = (resource.category || []).flatMap(category =>
+        (category.coding || []).map(coding => coding.code));
+      if (codes.includes("vital-signs")) return "Vitalzeichen";
+      if (codes.includes("laboratory")) return "Labor";
+      if (codes.includes("social-history")) return "Sozialanamnese";
+      return "Weitere Beobachtungen";
+    }
+
+    function humanName(resource) {
+      const name = Array.isArray(resource.name) ? resource.name[0] : null;
+      if (!name) return "";
+      return name.text || [Array.isArray(name.given) ? name.given.join(" ") : "",
+        name.family].filter(Boolean).join(" ");
+    }
+
+    function resourceDisplay(resource) {
+      switch (resource.resourceType) {
+        case "Patient":
+        case "Practitioner":
+        case "RelatedPerson":
+          return humanName(resource) || resource.id || "";
+        case "Observation":
+          return [codingDisplay(resource.code), observationValue(resource)]
+            .filter(Boolean).join(": ");
+        case "Condition":
+        case "AllergyIntolerance":
+          return codingDisplay(resource.code) || resource.id || "";
+        case "Immunization":
+          return codingDisplay(resource.vaccineCode) || resource.id || "";
+        case "MedicationStatement":
+          return codingDisplay(resource.medicationCodeableConcept)
+            || (resource.medicationReference && resource.medicationReference.reference)
+            || resource.id || "";
+        case "Encounter":
+          return codingDisplay(resource.type && resource.type[0])
+            || resource.status || resource.id || "";
+        case "Organization":
+          return resource.name || resource.id || "";
+        default:
+          return resource.title || resource.name || codingDisplay(resource.code)
+            || codingDisplay(resource.type) || resource.status || resource.id || "";
+      }
+    }
+
+    function resourceSource(resource) {
+      const tag = (resource.meta?.tag || []).find(t => t.system?.includes("mdm-source"));
+      return tag?.display || tag?.code || "?";
+    }
+
+    function renderSummaryTable(target, title, headers, rows) {
+      if (!rows.length) return;
+      const section = document.createElement("section");
+      section.className = "tablesec";
+      const heading = document.createElement("h3");
+      heading.textContent = title;
+      const wrap = document.createElement("div");
+      wrap.className = "wrap";
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      headers.forEach(header => {
+        const th = document.createElement("th");
+        th.textContent = header;
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      const tbody = document.createElement("tbody");
+      rows.forEach(row => {
+        const tr = document.createElement("tr");
+        row.forEach(value => {
+          const td = document.createElement("td");
+          td.textContent = value === undefined || value === null ? "" : String(value);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.append(thead, tbody);
+      wrap.appendChild(table);
+      section.append(heading, wrap);
+      target.appendChild(section);
+    }
+
+    function renderClinicalView(result, payload) {
+      const resources = (payload.bundle.entry || [])
+        .map(entry => entry.resource).filter(Boolean);
+      const byType = type => resources.filter(r => r.resourceType === type);
+
+      const overview = document.getElementById("fetch-overview");
+      overview.innerHTML = "";
+      const grid = document.createElement("div");
+      grid.className = "overview";
+      const sourceTiles = (payload.sources || [])
+        .filter(s => s.status === "ok")
+        .map(s => [s.resourceCount ?? 0, `${s.label} Ressourcen`]);
+      [
+        [result.name || "?", "Patient"],
+        [result.goldenId, "Golden-ID (MPI)"],
+        [resources.length, "Ressourcen geladen"],
+        [new Set(resources.map(r => r.resourceType)).size, "Ressourcentypen"],
+        ...sourceTiles,
+      ].forEach(([value, label]) => {
+        const tile = document.createElement("div");
+        tile.className = "tile";
+        const strong = document.createElement("strong");
+        strong.textContent = value;
+        const span = document.createElement("span");
+        span.textContent = label;
+        tile.append(strong, span);
+        grid.appendChild(tile);
+      });
+      overview.appendChild(grid);
+
+      const target = document.getElementById("fetch-clinical");
+      target.innerHTML = "";
+
+      renderSummaryTable(target, "Patient",
+        ["Name", "Geburtsdatum", "Geschlecht", "Identifier", "Quelle"],
+        byType("Patient").map(r => [
+          humanName(r), r.birthDate, r.gender,
+          (r.identifier || []).map(i => `${i.system || ""}|${i.value || ""}`).join("; "),
+          resourceSource(r),
+        ]));
+
+      ["Vitalzeichen", "Labor", "Sozialanamnese", "Weitere Beobachtungen"].forEach(category => {
+        renderSummaryTable(target, category,
+          ["Datum", "Befund", "Wert", "Autor", "Status", "Quelle"],
+          byType("Observation").filter(r => observationCategory(r) === category).map(r => [
+            r.effectiveDateTime || r.issued
+              || (r.effectivePeriod && r.effectivePeriod.start),
+            codingDisplay(r.code), observationValue(r), resourceAuthor(r),
+            r.status, resourceSource(r),
+          ]));
+      });
+
+      renderSummaryTable(target, "Medikationen",
+        ["Medikation", "Dosierung", "Autor", "Status", "Quelle"],
+        byType("MedicationStatement").map(r => [
+          codingDisplay(r.medicationCodeableConcept)
+            || (r.medicationReference && r.medicationReference.reference),
+          (r.dosage || []).map(d => d.text).filter(Boolean).join("; "),
+          resourceAuthor(r), r.status, resourceSource(r),
+        ]));
+
+      renderSummaryTable(target, "Probleme",
+        ["Problem", "Beginn", "Status", "Quelle"],
+        byType("Condition").map(r => [
+          codingDisplay(r.code), r.onsetDateTime || r.recordedDate,
+          codingDisplay(r.clinicalStatus), resourceSource(r),
+        ]));
+
+      renderSummaryTable(target, "Allergien und Unverträglichkeiten",
+        ["Allergie", "Reaktion", "Kritikalität", "Status", "Quelle"],
+        byType("AllergyIntolerance").map(r => [
+          codingDisplay(r.code),
+          (r.reaction || []).map(reaction => {
+            const manifestations = (reaction.manifestation || [])
+              .map(codingDisplay).filter(Boolean).join(", ");
+            return [manifestations, reaction.description, reaction.severity]
+              .filter(Boolean).join(" · ");
+          }).filter(Boolean).join("; "),
+          r.criticality, codingDisplay(r.clinicalStatus), resourceSource(r),
+        ]));
+
+      renderSummaryTable(target, "Impfungen",
+        ["Datum", "Impfstoff", "Charge", "Autor", "Status", "Quelle"],
+        byType("Immunization").map(r => [
+          r.occurrenceDateTime || r.recorded, codingDisplay(r.vaccineCode),
+          r.lotNumber, resourceAuthor(r), r.status, resourceSource(r),
+        ]));
+
+      renderSummaryTable(target, "Begegnungen",
+        ["Beginn", "Typ", "Autor", "Status", "Quelle"],
+        byType("Encounter").map(r => [
+          r.period && r.period.start,
+          (r.type || []).map(codingDisplay).filter(Boolean).join("; ")
+            || codingDisplay(r.class),
+          resourceAuthor(r), r.status, resourceSource(r),
+        ]));
+
+      const summarized = new Set(["Patient", "Observation", "MedicationStatement",
+        "Condition", "AllergyIntolerance", "Immunization", "Encounter"]);
+      [...new Set(resources.map(r => r.resourceType))]
+        .filter(type => !summarized.has(type)).sort()
+        .forEach(type => {
+          renderSummaryTable(target, type,
+            ["Eintrag", "Autor / Beteiligte", "Status", "Quelle"],
+            byType(type).map(r => [
+              resourceDisplay(r), resourceAuthor(r), r.status, resourceSource(r),
+            ]));
+        });
     }
 
     function renderResults(results) {
@@ -219,6 +472,8 @@
       document.getElementById("fetch-title").textContent =
         `${result.name} (Golden ${result.goldenId}) · Quellen: ${sources.join(", ") || "alle"}`;
       document.getElementById("fetch-summary").innerHTML = "";
+      document.getElementById("fetch-overview").innerHTML = "";
+      document.getElementById("fetch-clinical").innerHTML = "";
       document.getElementById("fetch-table").innerHTML = "";
       document.getElementById("fetch-json").textContent = "";
       setStatus(fetchStatus, "Rufe Daten aus den Quellen ab…");
@@ -230,6 +485,8 @@
           `<span class="chip" data-known="${s.status === "ok"}">${esc(s.label)}: ${esc(s.status)}${s.resourceCount != null ? ` (${s.resourceCount})` : ""}</span>`
         ).join(" ");
         document.getElementById("fetch-summary").innerHTML = `<p class="chips">${summary}</p>`;
+
+        renderClinicalView(result, payload);
 
         const counts = new Map();
         for (const entry of payload.bundle.entry || []) {

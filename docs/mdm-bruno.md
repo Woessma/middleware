@@ -136,6 +136,9 @@ BridgeLink-MPI-Proxy ist diese Operation gesperrt; direkt geht sie nur
 
 ## 7) Föderiertes Lesen (Suche via MDM, Daten aus den Quellen)
 
+Testseite dazu: `https://middleware.local.omnilink.ch/mdm-patient-search.html`
+(Keycloak-Login, Suche, Quellenauswahl, aggregiertes Bundle).
+
 Beide Endpunkte laufen über die Middleware (Keycloak-Bearer wie oben):
 
 - Suche: `GET {{middleware}}/mdm/patient/search?family=Muster&given=Max&birthdate=1980-01-01`
