@@ -1,0 +1,12 @@
+# Caddy-Vhost fuer den MPI (inf01, 10.20.30.210)
+# Ersetzt den frueheren JeMPI-Vhost unter mpi.local.omnilink.ch.
+# Ziel ist der BridgeLink-Channel "FHIR-MPI Proxy" (Rev. 2) auf dem
+# LAB-Host 001-l-hlt01: nur GET sowie POST /fhir/$mdm-match werden
+# durchgelassen; alles andere beantwortet der Channel mit 405.
+#
+# Seit 2026-12-03 live; Quelle dieses Snippets: middleware.git,
+# deploy/caddy/mpi.local.omnilink.ch.caddy
+
+mpi.local.omnilink.ch {
+    reverse_proxy 10.20.30.212:9081
+}

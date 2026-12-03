@@ -45,6 +45,11 @@ zeigt auf die MPI-VM.
 
 ## Hinweise
 
+- [caddy/mpi.local.omnilink.ch.caddy](caddy/mpi.local.omnilink.ch.caddy):
+  Referenz-Vhost fuer den Proxy-Host inf01 (`mpi.local.omnilink.ch` →
+  BridgeLink-MPI-Proxy `10.20.30.212:9081`); seit 2026-12-03 live und
+  hier versioniert, damit ein Ansible-/Rebuild-Lauf auf inf01 die
+  Einstellung nicht verliert.
 - Die Quadlets sind Vorlagen für die Ansible-Rollen (LFOps); Zustand
   gehört in Ansible, nicht auf die VM.
 - `hapi.fhir`-Umgebungsvariablen entsprechen 1:1 dem erprobten LAB-Stand
