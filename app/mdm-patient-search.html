@@ -402,11 +402,10 @@
       target.innerHTML = "";
 
       renderSummaryTable(target, "Patient",
-        ["Name", "Geburtsdatum", "Geschlecht", "Identifier", "Quelle"],
+        ["Name", "Geburtsdatum", "Geschlecht", "Quelle"],
         mergeRows(byType("Patient").map(r => ({
           key: rowKey([humanName(r), r.birthDate]),
-          cells: [humanName(r), r.birthDate, r.gender,
-            (r.identifier || []).map(i => `${i.system || ""}|${i.value || ""}`).join("; ")],
+          cells: [humanName(r), r.birthDate, r.gender],
           source: resourceSource(r),
         }))));
 
