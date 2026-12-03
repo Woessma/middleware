@@ -23,9 +23,11 @@ def golden(golden_id, **fields):
 
 
 class FederatedSearchTests(unittest.TestCase):
+    @patch("services.mdm_federation_service.find_clinical_by_identity")
     @patch("services.mdm_federation_service.find_linked_golden_id", return_value="g1")
     @patch("services.mdm_federation_service.find_mdm_matches")
-    def test_search_groups_by_golden_and_reports_known_sources(self, matches, linked):
+    def test_search_groups_by_golden_and_reports_known_sources(self, matches, linked, clinical):
+        clinical.return_value = {"resourceType": "Patient", "id": "c1"}
         source = {
             "resourceType": "Patient", "id": "s1",
             "identifier": [
@@ -51,6 +53,28 @@ class FederatedSearchTests(unittest.TestCase):
         self.assertTrue(by_key["intern"]["known"])
         self.assertTrue(by_key["vacd"]["known"])
         self.assertFalse(by_key["epic"]["known"])  # nicht konfiguriert
+
+    @patch("services.mdm_federation_service.find_clinical_by_identity", return_value=None)
+    @patch("services.mdm_federation_service.find_linked_golden_id", return_value="g1")
+    @patch("services.mdm_federation_service.find_mdm_matches")
+    def test_intern_not_known_without_clinical_record(self, matches, linked, clinical):
+        # Identitaet existiert nur im MPI (z. B. reiner Epic-Patient):
+        # intern darf nicht als bekannt markiert werden.
+        matches.return_value = [{
+            "resource": {
+                "resourceType": "Patient", "id": "s2",
+                "identifier": [{
+                    "system": "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100",
+                    "value": "FHRLKWL8GC2VVFS",
+                }],
+                "name": [{"family": "Mychart", "given": ["Theodore"]}],
+            },
+            "grade": "possible",
+        }]
+
+        by_key = {s["key"]: s for s in federated_patient_search({"family": "Mychart"})[0]["sources"]}
+        self.assertFalse(by_key["intern"]["known"])
+        clinical.assert_called_once()
 
     def test_search_requires_criteria(self):
         with self.assertRaises(ValueError):

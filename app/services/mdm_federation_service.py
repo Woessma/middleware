@@ -20,6 +20,7 @@ from config import FHIR_BASE, MDM_BASE, VACD_SEND_BASE_URL
 from services.epic_oauth_service import epic_access_token, epic_oauth_configured
 from services.fhir_mdm_service import (
     MDM_RECORD_STATUS_SYSTEM,
+    find_clinical_by_identity,
     find_confirmed_patient_source_ids,
     find_linked_golden_id,
     find_mdm_matches,
@@ -135,7 +136,19 @@ def _sources_for(identifiers: list[dict]) -> list[dict]:
     result = []
     for source in mdm_sources():
         wanted = source["query_systems"]
-        known = bool(systems) if wanted is None else bool(systems.intersection(wanted))
+        if wanted is None:
+            # intern: nicht raten, sondern wirklich auf dem klinischen
+            # Server nachschauen — der MPI kennt auch Identitaeten ohne
+            # klinischen Record (z. B. reine Fremdsystem-Patienten).
+            known = False
+            if identifiers and source["configured"]:
+                try:
+                    known = find_clinical_by_identity("Patient", identifiers) is not None
+                except Exception:
+                    # Mehrdeutig oder nicht erreichbar: es existiert etwas.
+                    known = True
+        else:
+            known = bool(systems.intersection(wanted))
         result.append(
             {
                 "key": source["key"],
