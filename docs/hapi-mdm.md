@@ -27,8 +27,27 @@ Quellen-Registry: `intern` (FHIR_BASE, `$everything`), `vacd`
 `/api/fhir`-Alias kann für Patient nur die name-Suche, Kandidaten
 werden deshalb über die **Identifier-Schnittmenge mit dem MPI-Pool
 verifiziert**; Abruf von Immunization/AllergyIntolerance/Condition),
-`epic` (vorbereitet, aktiv sobald `EPIC_FHIR_BASE_URL`/`EPIC_FHIR_TOKEN`
-gesetzt sind).
+`epic` (aktiv: `EPIC_FHIR_BASE_URL` + Backend-OAuth2, siehe unten).
+
+### Epic Backend-OAuth2 (JWT-Client-Assertion) 2026-12-03
+
+Die Middleware holt Epic-Access-Tokens jetzt selbst
+(`services/epic_oauth_service.py`), analog zum Bruno-Preflight:
+RS256-signierte Client-Assertion (iss = sub = Client-ID, aud =
+Token-URL, jti = UUID, 5 min gültig, `kid: epic-key-1`) gegen
+`…/oauth2/token`, Grant `client_credentials`. Token wird gecacht und
+60 s vor Ablauf erneuert. Konfiguration: `EPIC_FHIR_CLIENT_ID`,
+`EPIC_PRIVATE_KEY_PATH` (Compose mountet
+`EPIC_PRIVATE_KEY_HOST_PATH` → `/run/epic/epic-private.pem`, 0600),
+optional `EPIC_FHIR_TOKEN_URL` (Default fhir.epic.com) und
+`EPIC_JWKS_KID`. Ein statisches `EPIC_FHIR_TOKEN` hat Vorrang.
+
+Live verifiziert gegen die Epic-Sandbox: Token-Bezug und
+Patient-Suche funktionieren (Camila Lopez, Sandbox-CEID
+`FHRCRG935DXX5JK`, System `….13.0.1.7.3.688884.100`). Die CEID des
+CDA-Patienten (`LUTLF9V92B76VNP`, Produktiv-Site `.521`) existiert in
+der Sandbox erwartungsgemäss nicht — für einen föderierten
+Epic-Treffer braucht der MPI einen Patienten mit Sandbox-CEID.
 
 Live verifiziert mit JOOS-ENGMAN (real in beiden Quellen): Suche fand
 den Golden mit Quellenübersicht; der Abruf aggregierte **55 Ressourcen

@@ -17,6 +17,7 @@ import os
 import requests
 
 from config import FHIR_BASE, MDM_BASE, VACD_SEND_BASE_URL
+from services.epic_oauth_service import epic_access_token, epic_oauth_configured
 from services.fhir_mdm_service import (
     MDM_RECORD_STATUS_SYSTEM,
     find_confirmed_patient_source_ids,
@@ -70,11 +71,18 @@ def mdm_sources() -> list[dict]:
             "base": os.getenv("EPIC_FHIR_BASE_URL", ""),
             "query_systems": list(EPIC_CEID_SYSTEMS),
             "mode": "everything",
+            # Statisches Token hat Vorrang; sonst Backend-OAuth2 mit
+            # JWT-Client-Assertion (epic_oauth_service).
             "token": os.getenv("EPIC_FHIR_TOKEN", ""),
+            "oauth": "epic",
         },
     ]
     for source in sources:
         source["configured"] = bool(source["base"])
+        if source.get("oauth") == "epic":
+            source["configured"] = bool(source["base"]) and (
+                bool(source.get("token")) or epic_oauth_configured()
+            )
     return sources
 
 
@@ -82,6 +90,8 @@ def _headers(source: dict) -> dict:
     headers = {"Accept": "application/fhir+json"}
     if source.get("token"):
         headers["Authorization"] = f"Bearer {source['token']}"
+    elif source.get("oauth") == "epic":
+        headers["Authorization"] = f"Bearer {epic_access_token()}"
     return headers
 
 

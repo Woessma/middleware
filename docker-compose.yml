@@ -37,6 +37,9 @@ services:
       - MDM_SOURCE_VACD_BASE=${MDM_SOURCE_VACD_BASE:-}
       - EPIC_FHIR_BASE_URL=${EPIC_FHIR_BASE_URL:-}
       - EPIC_FHIR_TOKEN=${EPIC_FHIR_TOKEN:-}
+      - EPIC_FHIR_CLIENT_ID=${EPIC_FHIR_CLIENT_ID:-}
+      - EPIC_FHIR_TOKEN_URL=${EPIC_FHIR_TOKEN_URL:-}
+      - EPIC_PRIVATE_KEY_PATH=/run/epic/epic-private.pem
     volumes:
       - vacd-import-state:/var/lib/omnilink/vacd
       - refdata-data:/var/lib/omnilink/refdata
@@ -44,6 +47,12 @@ services:
       - type: bind
         source: ${EPIC_PUBLIC_KEY_HOST_PATH:-/home/ansibleadmin/.local/share/omnilink/epic/epic-public.pem}
         target: /run/epic/epic-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EPIC_PRIVATE_KEY_HOST_PATH:-/home/ansibleadmin/.local/share/omnilink/epic/epic-private.pem}
+        target: /run/epic/epic-private.pem
         read_only: true
         bind:
           create_host_path: false

@@ -32,6 +32,14 @@
 > 6. **JeMPI nicht mitnehmen:** Das alte JeMPI (im LAB 10.20.30.214, im
 >    LAB-Proxy bereits durch den MPI ersetzt) wird in der Zielumgebung
 >    nicht aufgebaut; Ausmusterung im LAB steht noch aus.
+> 7. **Epic-Quelle per Backend-OAuth2:** Die Middleware holt Epic-Tokens
+>    jetzt selbst (JWT-Client-Assertion RS256, `epic-key-1`). Neue
+>    Env-Vars `EPIC_FHIR_CLIENT_ID`, optional `EPIC_FHIR_TOKEN_URL`;
+>    zusätzlich zum öffentlichen auch den **privaten** Epic-Schlüssel
+>    read-only mounten (`EPIC_PRIVATE_KEY_HOST_PATH` →
+>    `/run/epic/epic-private.pem`, 0600). `EPIC_FHIR_TOKEN` bleibt als
+>    statischer Override. War nicht Teil der versandten Pakete
+>    (dort nur Signaturprüfung mit dem Public Key).
 
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:
