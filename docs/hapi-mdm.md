@@ -47,17 +47,28 @@ Patient-Suche funktionieren. Epic kennt kein `Patient/$everything`
 (404); die Quelle nutzt deshalb **`Patient/$summary`** (IPS-Dokument:
 Patient, Allergien, Impfungen, Medikation inkl. Medication-Ressourcen,
 Probleme, Composition) und ergänzt die registrierten Einzel-APIs, die
-das IPS nicht abdeckt (Observation `category=laboratory`,
-DiagnosticReport, Procedure, Goal, MedicationStatement), dedupliziert
-per Resource-ID.
+das IPS nicht abdeckt (Observation `category=laboratory`/
+`vital-signs`/`social-history`, DiagnosticReport, DocumentReference,
+Procedure, Goal, Device, MedicationStatement), dedupliziert per
+Resource-ID.
 End-to-End-Test mit Sandbox-Patient **Theodore Mychart**
 (CEID `FHRLKWL8GC2VVFS`, System `….13.0.1.7.3.688884.100`,
 Geburtsdatum 1948-07-07): Demografie per `feed_mdm_demographics` in
 den MPI aufgenommen (Source 1225/Golden 1226; Blockliste filterte
-MYCHARTLOGIN/WPRINTERNAL/PayerMemberId/FHIR-IDs), föderierte Suche +
-Abruf lieferten **23 Ressourcen aus Epic**. Die CEID des
+MYCHARTLOGIN/WPRINTERNAL/PayerMemberId/FHIR-IDs). Die CEID des
 CDA-Patienten (`LUTLF9V92B76VNP`) stammt von der Produktiv-Site
 `.521` und existiert in der Sandbox erwartungsgemäss nicht.
+
+Inzwischen sind **alle sieben Epic-Sandbox-Testpatienten** als
+MPI-Identitäten gefüttert und föderiert abrufbar (Stand 03.12.,
+Ressourcen nur aus Epic): Theodore Mychart (Golden 1226, 407),
+Camila Lopez (1228, 434), Elijah Davis (1233, 67), Olivia Roberts
+(1234, 27, inkl. 2 Devices), Warren McGinnis (1235, 157),
+Desiree Powell (1236, 230), Linda Ross (1238, 35). Achtung bei den
+FHIR-IDs der Sandbox: `I` vs. `l` sind leicht zu verwechseln (Linda
+Ross: `eIXesllypH3M9tAA5WdJftQ3`); robuster ist die Suche über
+External-ID/MRN. DocumentReference ist bei grossen Akten auf die
+erste Seite (200) begrenzt.
 
 Live verifiziert mit JOOS-ENGMAN (real in beiden Quellen): Suche fand
 den Golden mit Quellenübersicht; der Abruf aggregierte **55 Ressourcen

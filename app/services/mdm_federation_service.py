@@ -79,9 +79,13 @@ def mdm_sources() -> list[dict]:
             "mode": "summary",
             "queries": [
                 ("Observation", {"category": "laboratory"}),
+                ("Observation", {"category": "vital-signs"}),
+                ("Observation", {"category": "social-history"}),
                 ("DiagnosticReport", {}),
+                ("DocumentReference", {}),
                 ("Procedure", {}),
                 ("Goal", {}),
+                ("Device", {}),
                 ("MedicationStatement", {}),
             ],
             # Statisches Token hat Vorrang; sonst Backend-OAuth2 mit
