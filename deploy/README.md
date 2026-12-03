@@ -47,6 +47,11 @@
 >    `ch.fhir.ig.ch-vacd` 6.0.0 (STORE_AND_INSTALL) — im Repo-Stand von
 >    [hapi-fhir/hapi-fhir.container](hapi-fhir/hapi-fhir.container)
 >    bereits ergänzt.
+> 9. **Keycloak-Redirect-URIs für die MDM-Seiten:** Im Client
+>    `app-omnilink-cardtest` der Zielumgebung zusätzlich
+>    `…/mdm-patient-search.html` und `…/mdm-review.html` als Valid
+>    Redirect URIs eintragen (beide Seiten nutzen den PKCE-Login wie
+>    test-client.html).
 
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:

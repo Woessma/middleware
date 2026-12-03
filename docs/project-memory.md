@@ -12,6 +12,78 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
 
+## 2026-12-03 (Nachmittag): Epic-Live-Anbindung, Föderations-UI und VACD-Producer-Pfad
+
+### Wiedereinstieg nach Tagesabschluss
+
+1. **Keycloak-Redirect-URI für die Review-Seite nachtragen:**
+   `https://middleware.local.omnilink.ch/mdm-review.html` fehlt noch
+   im Client `app-omnilink-cardtest` (die Suchseite ist eingetragen
+   und funktioniert; Login-Maske erscheint korrekt).
+2. **Move-Nachträge (Zips bei Linuxfabrik) sind auf 9 angewachsen** —
+   siehe `deploy/README.md`: neu Epic-Backend-OAuth2 (Client-ID +
+   privater Schlüssel), ch-vacd-6.0.0-IG im klinischen HAPI und die
+   Keycloak-Redirect-URIs der beiden MDM-Seiten. Massgeblich bleibt
+   der Repo-Stand, nicht der Zip-Inhalt.
+3. **DocumentReference-Paginierung** (Epic kappt bei 200/Seite,
+   Camila/Theodore betroffen) und die **40 beratenden
+   Validierungs-Warnungen** des VACD-Konverts (ValueSet-Hinweise) bei
+   Gelegenheit durchgehen.
+4. **POC-Konsumweg:** Für das Zurücklesen sieht der SwissHDS-POC ein
+   Vaccination **Record** Document über BFF vor (anderes Profil als
+   unser Administration-Dokument); unser föderierter Reader nutzt
+   aktuell den offenen Searchset-Alias — bei Bedarf zweiten Pfad
+   vorsehen.
+5. Weiterhin offen: JeMPI-Ausmusterung, Caddyfile-Ansible-Frage,
+   10-CDA-EPIC-Profile-Prüfung (siehe Vormittags-Abschnitt).
+
+### Tagesprotokoll
+
+- **Keycloak-UI vereinheitlicht:** Beide MDM-Seiten nutzen das
+  kompakte test-client-Muster (versteckte Client-ID, ein Button
+  „Mit Keycloak anmelden"); Redirect-URI der Suchseite im Client
+  eingetragen und Login-Flow bis zur Maske verifiziert.
+- **Föderations-Testseite ausgebaut** (`mdm-patient-search.html`):
+  fachliche Ansicht wie auf der Duplikat-Seite (Übersichts-Kacheln,
+  Tabellen je Kategorie mit Quelle-Spalte), EchoSOS-Suchmuster
+  (Suchkriterium-Dropdown, Identifier-System-Auswahl, EPR-SPID
+  entfernt), inhaltsgleiche Zeilen über Quellen zusammengeführt
+  (Quelle „A + B", Mitternacht-UTC ≡ Datum), Fortschrittsbalken mit
+  echten Prozenten (Abruf je Quelle, Teilfehler degradieren zum
+  Fehler-Chip), Identifier-Spalte der Patient-Tabelle entfernt.
+- **Epic Backend-OAuth2 live:** `epic_oauth_service` erzeugt die
+  RS256-Client-Assertion (analog Bruno-Preflight, `epic-key-1`),
+  tauscht sie gegen gecachte Access-Tokens (60-s-Puffer); privater
+  Schlüssel wird read-only gemountet. Live gegen fhir.epic.com
+  verifiziert.
+- **Epic-Quelle liest `$summary` + registrierte Einzel-APIs**
+  (`$everything` existiert bei Epic nicht): IPS-Dokument plus
+  Labs/Vitals/Social-History, DiagnosticReport, DocumentReference,
+  Procedure, Goal, Device, MedicationStatement — dedupliziert per
+  Resource-ID. **Alle sieben Sandbox-Testpatienten** sind als
+  MPI-Identitäten gefüttert (27–434 Ressourcen je Patient; Lindas
+  FHIR-ID hat ein I/l-Verwechslungsrisiko — über External-ID suchen).
+- **intern-Quelle rät nicht mehr:** `_sources_for` prüft per
+  `find_clinical_by_identity`, ob wirklich ein klinischer Record
+  existiert; MPI-only-Identitäten (Epic-Patienten) zeigen kein
+  falsches intern-Häkchen mehr.
+- **CVX→CH-VACD-Usecase reaktiviert:** Dem neu aufgebauten klinischen
+  HAPI fehlte die ch-vacd-6.0.0-IG (gleiche Kategorie wie der
+  iso21090-Nachtrag) → live + Deploy-Quadlet ergänzt; Konvertierung
+  von Theodores Epic-Impfungen (CVX 09/141 → SNOMED 871826000/
+  346524008) validiert mit 0 Fehlern.
+- **Neuer Producer-Pfad `POST /fhir/vacd/send`:** Konvertieren wie
+  `/fhir/vacd/convert`, Versand über die bewährte CDA-Send-Pipeline,
+  anschliessend Ziel-Patient-ID als `urn:che:epr:ch-vacd:ehr-id` in
+  den MPI (Epic-Patienten haben keinen klinischen Record).
+  Dubletten-Guard gehärtet für openEHR-Ziele: Mitternacht-UTC ≡
+  Datum, route/site nur bei beidseitigen Werten, servergenerierte
+  Felder (extension/note/performer/primarySource) ausgenommen —
+  Kernfelder (Dosis, Status, Charge, Datum) blocken strikt.
+  Live-Rundreise Theodore: Epic → Demo-Server (4 Impfungen),
+  Re-Send idempotent, föderierter Abruf zeigt danach VACD + Epic
+  zusammengeführt.
+
 ## 2026-12-03: Sandbox-Anbindungen, MPI-Zugriffsweg und Ansible-Unterlagen
 
 ### Wiedereinstieg nach Tagesabschluss
