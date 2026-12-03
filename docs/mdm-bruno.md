@@ -10,10 +10,19 @@ ausschliesslich aus dem Applikations-Netz.
 
 ```
 vars {
-  mpi: http://10.20.30.212:8091/fhir
+  mpi: http://10.20.30.212:9081/fhir
+  mpi_direkt: http://10.20.30.212:8091/fhir
   middleware: http://10.20.30.212:8000
 }
 ```
+
+**Empfohlener Weg: über BridgeLink.** Der Channel `FHIR-MPI Proxy`
+(Import-Datei `bridgelink/FHIR-MPI Proxy.xml`, Port 9081) ist das
+Gegenstück zum bestehenden `FHIR-HAPI Proxy` (Port 9080 → klinischer
+Server) und erlaubt nur GET sowie `POST $mdm-match` — `$mdm-update-link`
+und `$mdm-clear` sind am Proxy gesperrt, Entscheide laufen über die
+Review-Seite. `mpi_direkt` (Port 8091) umgeht BridgeLink und bleibt für
+Admin-Zwecke im LAB.
 
 ## 1) Alle bestätigten Links anzeigen
 
@@ -93,10 +102,12 @@ Feed und Match automatisch und verwirft prüfziffernfalsche Nummern.
 ## 6) Entscheidung schreiben: $mdm-update-link
 
 Fachlicher Entscheid zu einem POSSIBLE_MATCH (bevorzugt über die
-Review-Seite `/mdm-review.html`, die protokolliert den Akteur):
+Review-Seite `/mdm-review.html`, die protokolliert den Akteur). Am
+BridgeLink-MPI-Proxy ist diese Operation gesperrt; direkt geht sie nur
+über `{{mpi_direkt}}`:
 
 - Methode: POST
-- URL: `{{mpi}}/$mdm-update-link`
+- URL: `{{mpi_direkt}}/$mdm-update-link`
 - Header: `Content-Type: application/fhir+json`
 - Body:
 
@@ -127,7 +138,11 @@ curl -X POST "http://10.20.30.212:8091/fhir/\$mdm-match" \
 ## Hinweise
 
 - Der MPI hält nur Demografie, Identifier und Links — klinische Daten
-  liegen ausschliesslich auf dem klinischen Server (`:8090`).
+  liegen ausschliesslich auf dem klinischen Server
+  (`:9080` via BridgeLink bzw. `:8090` direkt).
+- Beide BridgeLink-Proxys (`:9080`, `:9081`) laufen im LAB ohne
+  Authentisierung (AuthType NONE) — nur im LAN verwenden; in der
+  Zielumgebung sind sie nicht öffentlich.
 - Schreibende Tests bitte nur mit synthetischen Patienten; danach
   aufräumen (`$mdm-clear` wirkt global — nicht auf dem gefüllten MPI
   verwenden, stattdessen Review-Entscheid oder gezieltes DELETE).
