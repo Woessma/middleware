@@ -24,6 +24,9 @@ Environment=hapi.fhir.implementationguides.ch-core.installMode=STORE_AND_INSTALL
 Environment=hapi.fhir.implementationguides.ch-term.name=ch.fhir.ig.ch-term
 Environment=hapi.fhir.implementationguides.ch-term.version=3.3.0
 Environment=hapi.fhir.implementationguides.ch-term.installMode=STORE_AND_INSTALL
+Environment=hapi.fhir.implementationguides.ch-vacd.name=ch.fhir.ig.ch-vacd
+Environment=hapi.fhir.implementationguides.ch-vacd.version=6.0.0
+Environment=hapi.fhir.implementationguides.ch-vacd.installMode=STORE_AND_INSTALL
 Environment=HAPI_FHIR_REUSE_CACHED_SEARCH_RESULTS_MILLIS=60000
 
 Volume=hapi-fhir-data:/data/hapi

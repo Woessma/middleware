@@ -40,6 +40,13 @@
 >    `/run/epic/epic-private.pem`, 0600). `EPIC_FHIR_TOKEN` bleibt als
 >    statischer Override. War nicht Teil der versandten Pakete
 >    (dort nur Signaturprüfung mit dem Public Key).
+> 8. **CH-VACD-IG auch im klinischen HAPI:** Die Quadlet-Vorlage im Zip
+>    installiert nur CH-Core 6.0.0 + CH-Term 3.3.0; für
+>    `/fhir/vacd/convert` (Epic-Impfungen → CH-VACD, interne
+>    `$validate`-Prüfung) braucht der klinische Server zusätzlich
+>    `ch.fhir.ig.ch-vacd` 6.0.0 (STORE_AND_INSTALL) — im Repo-Stand von
+>    [hapi-fhir/hapi-fhir.container](hapi-fhir/hapi-fhir.container)
+>    bereits ergänzt.
 
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:
