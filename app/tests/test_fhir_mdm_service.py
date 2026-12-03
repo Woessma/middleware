@@ -532,5 +532,56 @@ class MpiFeedAndResolutionTests(unittest.TestCase):
         ])
 
 
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_adds_german_transliteration_name_aliases(self, put):
+        put.return_value.json.return_value = {"resourceType": "Patient", "id": "mpi-12"}
+        resource = {
+            "resourceType": "Patient",
+            "identifier": [{"system": "urn:a", "value": "1"}],
+            "name": [{"family": "Wöss", "given": ["Jürg"]}],
+        }
+
+        feed_mdm_demographics(resource)
+
+        self.assertEqual(put.call_args.kwargs["json"]["name"], [
+            {"family": "Wöss", "given": ["Jürg"]},
+            {"family": "Woess", "given": ["Juerg"]},
+        ])
+        # Original bleibt unveraendert (Alias nur im MPI)
+        self.assertEqual(resource["name"], [{"family": "Wöss", "given": ["Jürg"]}])
+
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_adds_no_alias_without_umlauts(self, put):
+        put.return_value.json.return_value = {"resourceType": "Patient", "id": "mpi-13"}
+        feed_mdm_demographics({
+            "resourceType": "Patient",
+            "identifier": [{"system": "urn:a", "value": "1"}],
+            "name": [{"family": "Révész", "given": ["Hélène"]}],
+        })
+        self.assertEqual(put.call_args.kwargs["json"]["name"],
+                         [{"family": "Révész", "given": ["Hélène"]}])
+
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.post")
+    def test_match_probe_includes_name_aliases(self, post):
+        response = Mock()
+        response.json.return_value = {"resourceType": "Bundle", "entry": []}
+        post.return_value = response
+
+        find_mdm_matches({
+            "resourceType": "Patient",
+            "name": [{"family": "Böh", "given": ["Örs"]}],
+            "birthDate": "1980-05-05",
+        })
+
+        probe = post.call_args.kwargs["json"]["parameter"][0]["resource"]
+        self.assertEqual(probe["name"], [
+            {"family": "Böh", "given": ["Örs"]},
+            {"family": "Boeh", "given": ["Oers"]},
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

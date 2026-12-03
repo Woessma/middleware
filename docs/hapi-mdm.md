@@ -4,6 +4,22 @@ Stand: 2026-12-03 · Regelversion `ch-golden-v5`
 
 ## Aktueller Deploy-Status
 
+### Umlaut-Aliasse für das Namens-Matching 2026-12-03
+
+Empirischer Befund: HAPI strippt Diakritika selbst (Révész ≈ Revesz,
+Wöss ≈ Woss), kennt aber die **deutsche Umschrift nicht** — «Woess»
+fand «Wöss» überhaupt nicht (scheitert bereits an der
+Kandidatensuche, nicht erst am JARO_WINKLER-Score).
+
+Lösung (`name_matching_aliases` in `fhir_mdm_service.py`): Der
+Demografie-Feed ergänzt im MPI zusätzliche HumanName-Einträge in
+deutscher Umschrift (ä→ae, ö→oe, ü→ue, ß→ss; z. B. «Wöss, Jürg» →
+zusätzlich «Woess, Juerg»), und die `$mdm-match`-Probe erweitert die
+Namen identisch. Aliasse existieren **nur im MPI** — der klinische
+Server bleibt unverändert. Live verifiziert: «Woess/Juerg»,
+«Boeh/Oers» und die Originalschreibweisen treffen jetzt gleichwertig;
+Akzentfälle (é/è/à) brauchten keine Aliasse.
+
 ### Demografie-Bestätigung für Identifier-Matches (ch-golden-v5) 2026-12-03
 
 Festgelegt: Ein Patient-Identifier allein führt nicht mehr zum

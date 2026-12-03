@@ -68,6 +68,41 @@ def normalize_resource_ahvn13(resource: dict) -> None:
             item["value"] = normalize_ahvn13_format(item.get("value"))
 
 
+# Deutsche Transliteration fuer Matching-Aliasse: HAPI strippt Diakritika
+# selbst (Wöss ~ Woss, Révész ~ Revesz), kennt aber die deutsche
+# Schreibvariante nicht (Wöss vs. Woess trifft weder Kandidatensuche noch
+# Matcher). Aliasse existieren nur im MPI, nie im klinischen Server.
+_GERMAN_TRANSLITERATION = str.maketrans(
+    {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
+)
+
+
+def _transliterated(value):
+    return value.translate(_GERMAN_TRANSLITERATION) if isinstance(value, str) else value
+
+
+def name_matching_aliases(names) -> list[dict]:
+    """Zusätzliche HumanName-Einträge in deutscher Umschrift (ö→oe usw.)."""
+    if isinstance(names, dict):
+        names = [names]
+    aliases = []
+    for name in names or []:
+        if not isinstance(name, dict):
+            continue
+        family = _transliterated(name.get("family"))
+        given = [_transliterated(g) for g in name.get("given") or []]
+        if family == name.get("family") and given == (name.get("given") or []):
+            continue
+        alias = {}
+        if family:
+            alias["family"] = family
+        if given:
+            alias["given"] = given
+        if alias:
+            aliases.append(alias)
+    return aliases
+
+
 def _normalized_ahvn13(value: str) -> str | None:
     """AHVN13 auf 13 Ziffern normalisieren und EAN-13-Prüfziffer validieren.
 
@@ -172,10 +207,17 @@ def find_mdm_matches(resource: dict, fhir_base: str | None = None):
         raise ValueError("Unsupported MDM resourceType")
 
     # Probe mit normalisierten, identitaetsrelevanten Identifiern — der MPI
-    # haelt nur solche; technische/ungueltige wuerden nie matchen.
+    # haelt nur solche; technische/ungueltige wuerden nie matchen. Namen
+    # erhalten zusaetzlich die deutschen Umschrift-Aliasse.
     probe = resource
-    if resource.get("identifier"):
-        probe = {**resource, "identifier": mpi_identity_identifiers(resource)}
+    if resource.get("identifier") or resource.get("name"):
+        probe = {**resource}
+        if resource.get("identifier"):
+            probe["identifier"] = mpi_identity_identifiers(resource)
+        aliases = name_matching_aliases(resource.get("name"))
+        if aliases:
+            names = resource.get("name")
+            probe["name"] = ([names] if isinstance(names, dict) else list(names)) + aliases
 
     url = f"{fhir_base.rstrip('/')}/$mdm-match"
     parameters = [
@@ -313,6 +355,11 @@ def feed_mdm_demographics(resource: dict) -> str | None:
     )
     # Nur die normalisierten, identitaetsrelevanten Identifier in den MPI.
     demographics["identifier"] = identity
+    # Namens-Aliasse in deutscher Umschrift fuer Kandidatensuche und Matcher.
+    aliases = name_matching_aliases(demographics.get("name"))
+    if aliases:
+        names = demographics["name"]
+        demographics["name"] = ([names] if isinstance(names, dict) else list(names)) + aliases
     response = requests.put(
         f"{MDM_BASE.rstrip('/')}/{resource_type}",
         # Alle Identifier als UND-Bedingung: jede Quelle behaelt ihren eigenen
