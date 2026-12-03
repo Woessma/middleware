@@ -11,6 +11,10 @@ und `systemctl start <name>`).
 
 ## Reihenfolge
 
+Ansible-Aufsetzanleitungen: [ansible-datenbanken.md](ansible-datenbanken.md)
+(Daten-VM) und [ansible-fhir-server.md](ansible-fhir-server.md)
+(FHIR-Server- und MPI-VM).
+
 1. **Daten-VM** — [db/01_roles_databases.sql](db/01_roles_databases.sql):
    getrennte Rollen `fhir_clin`/`fhir_mpi` (kein Superuser) und die
    Datenbanken `omni_fhir`/`omni_mpi`. Backup beider DBs einrichten;
