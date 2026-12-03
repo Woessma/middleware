@@ -3,7 +3,7 @@
   <nextMetaDataId>6</nextMetaDataId>
   <name>FHIR-MPI Proxy</name>
   <description>Lese-Proxy auf den MPI (hapi-mpi). Nur GET sowie POST $mdm-match; MDM-Entscheide laufen ueber die Middleware-Review-Seite.</description>
-  <revision>1</revision>
+  <revision>2</revision>
   <sourceConnector version="26.3.1">
     <metaDataId>0</metaDataId>
     <name>sourceConnector</name>
@@ -38,7 +38,7 @@
       <binaryMimeTypesRegex>true</binaryMimeTypesRegex>
       <responseContentType>application/fhir+json</responseContentType>
       <responseDataTypeBinary>false</responseDataTypeBinary>
-      <responseStatusCode></responseStatusCode>
+      <responseStatusCode>${mpiHttpStatus}</responseStatusCode>
       <responseHeaders class="linked-hash-map"/>
       <responseHeadersVariable></responseHeadersVariable>
       <useResponseHeadersVariable>false</useResponseHeadersVariable>
@@ -66,6 +66,8 @@ var allowedMethods = {
 };
 
 if (!allowedMethods[httpMethod]) {
+    channelMap.put(&apos;mpiHttpStatus&apos;, &apos;405&apos;);
+    channelMap.put(&apos;mpiBlocked&apos;, &apos;HTTP Method nicht erlaubt: &apos; + httpMethod);
     throw &apos;HTTP Method nicht erlaubt: &apos; + httpMethod;
 }
 
@@ -73,6 +75,8 @@ if (!allowedMethods[httpMethod]) {
 // $mdm-clear laufen nie ueber diesen Proxy, sondern ueber die
 // Middleware-Review-Seite (Keycloak + Akteur-Protokoll).
 if (httpMethod == &apos;POST&apos; &amp;&amp; fhirPath != &apos;/fhir/$mdm-match&apos;) {
+    channelMap.put(&apos;mpiHttpStatus&apos;, &apos;405&apos;);
+    channelMap.put(&apos;mpiBlocked&apos;, &apos;POST am MPI-Proxy nur fuer $mdm-match erlaubt: &apos; + fhirPath);
     throw &apos;POST am MPI-Proxy nur fuer $mdm-match erlaubt: &apos; + fhirPath;
 }
 
@@ -86,6 +90,7 @@ channelMap.put(&apos;fhirPath&apos;, fhirPath);
 channelMap.put(&apos;httpMethod&apos;, httpMethod);
 channelMap.put(&apos;fhirBody&apos;, fhirBody);
 channelMap.put(&apos;fhirUrl&apos;, fhirUrl);
+channelMap.put(&apos;mpiHttpStatus&apos;, &apos;&apos;);
 
 logger.info(&apos;FHIR Proxy: &apos; + httpMethod + &apos; &apos; + fhirUrl);
 
@@ -699,6 +704,14 @@ channelMap.put(&apos;contentType&apos;, contentType);</script>
 return message;</preprocessingScript>
   <postprocessingScript>// This script executes once after a message has been processed
 // Responses returned from here will be stored as &quot;Postprocessor&quot; in the response map
+var blocked = channelMap.get(&apos;mpiBlocked&apos;);
+if (blocked != null) {
+    return JSON.stringify({
+        resourceType: &apos;OperationOutcome&apos;,
+        issue: [{ severity: &apos;error&apos;, code: &apos;not-allowed&apos;,
+                  diagnostics: String(blocked) }]
+    });
+}
 var method = channelMap.get(&apos;httpMethod&apos;);
 var destinationName = &apos;HAPI &apos; + method;
 
