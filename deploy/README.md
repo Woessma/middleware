@@ -1,5 +1,35 @@
 # Deploy-Paket: OmniLink vDC (Infomaniak)
 
+> **Nachträge zum Paketstand bei Linuxfabrik (beide Zips versandt am
+> 2026-12-03):** Beim Aufsetzen der neuen Umgebung zusätzlich beachten —
+> massgeblich ist immer der aktuelle Stand dieses Repos, nicht das Zip:
+>
+> 1. **MDM-Regeln `ch-golden-v3`** ([hapi-mpi/mdm-rules.json](hapi-mpi/mdm-rules.json)):
+>    deterministische MATCH-Identifier für Epic-CEID (Site .521 und
+>    Sandbox .0) und VACD-EHR-ID (`urn:che:epr:ch-vacd:ehr-id`). Das
+>    zuletzt versandte Ansible-Zip enthält v3; ältere Stände verwerfen.
+> 2. **BridgeLink `FHIR-MPI Proxy` Rev. 2**
+>    ([../bridgelink/FHIR-MPI Proxy.xml](../bridgelink/FHIR-MPI%20Proxy.xml)):
+>    Lese-/Match-Proxy auf den MPI (Port 9081, nur GET + `POST $mdm-match`,
+>    sonst 405). Auf der Engine-VM importieren und Port 9081 freigeben —
+>    war nicht Teil der versandten Pakete.
+> 3. **Reverse-Proxy-Vhost für den MPI-Lesezugriff**
+>    ([caddy/mpi.local.omnilink.ch.caddy](caddy/mpi.local.omnilink.ch.caddy)):
+>    im LAB Caddy, in der Zielumgebung als Apache-httpd-Äquivalent
+>    (`mpi.<umgebung>` → Engine-VM:9081). Der MPI selbst bleibt ohne
+>    direkten Vhost (nur Applikations-Netz).
+> 4. **Pipe-Encoding:** Query-Parameter mit `|` (z. B.
+>    `identifier=sys|wert`, `_tag=system|code`) müssen über die
+>    BridgeLink-Proxys als `%7C` encodiert werden.
+> 5. **Grundsatz AHVN13 ohne Punkte:** Quellsysteme sollen die AHVN13
+>    13-stellig ohne Trennzeichen liefern; die Middleware normalisiert
+>    und validiert (EAN-13) zusätzlich selbst. Für die Server-VMs keine
+>    Anpassung nötig, aber als Abnahmekriterium für Quellanbindungen
+>    festhalten.
+> 6. **JeMPI nicht mitnehmen:** Das alte JeMPI (im LAB 10.20.30.214, im
+>    LAB-Proxy bereits durch den MPI ersetzt) wird in der Zielumgebung
+>    nicht aufgebaut; Ausmusterung im LAB steht noch aus.
+
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:
 **erst VMs und Server, dann die Middleware.** Alle `CHANGE_ME`-Platzhalter

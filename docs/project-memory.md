@@ -1,6 +1,6 @@
 # BridgeLink - Project Memory
 
-Stand: 2026-12-02
+Stand: 2026-12-03
 
 ## Verwendung
 
@@ -11,6 +11,74 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 [HAPI MDM](hapi-mdm.md). Ältere Einträge nur heranziehen, wenn sie für die
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
+
+## 2026-12-03: Sandbox-Anbindungen, MPI-Zugriffsweg und Ansible-Unterlagen
+
+### Wiedereinstieg nach Tagesabschluss
+
+1. **JeMPI ausmustern** (LAB-VM 10.20.30.214): Web-UI läuft noch auf
+   Port 3000, Backend/Gateway antworten 503; der Vhost
+   `mpi.local.omnilink.ch` zeigt seit heute auf unseren MPI-Proxy.
+   SSH-Zugang ist ungeklärt (`ansibleadmin` per Key abgelehnt, sowohl
+   von inf01 als auch vom LAB-Host); Zugangsweg/Benutzer über das
+   WSL-Ansible-Inventar klären. Vor dem Abschalten prüfen, ob in JeMPI
+   noch dokumentationswürdige manuelle Verknüpfungen liegen.
+2. **Caddyfile-Verwaltung klären:** In der persönlichen WSL
+   (`~/homelab/ansible`) prüfen, ob das Caddyfile auf inf01
+   Ansible-Template ist (`grep -ri 'caddy' ~/homelab/ansible -l`);
+   falls ja, den neuen `mpi.local`-Vhost ins Template übernehmen,
+   sonst rollt der nächste Lauf ihn zurück. Referenz-Snippet liegt
+   versioniert unter `deploy/caddy/`.
+3. **Anpassungsliste für die neue Umgebung** steht in
+   `deploy/README.md` (Nachträge zum Paketstand bei Linuxfabrik):
+   ch-golden-v3, FHIR-MPI-Proxy-Channel, MPI-Vhost, Pipe-Encoding,
+   AHV-Grundsatz, kein JeMPI.
+4. Die vollständige Prüfung der zehn CDA-EPIC-Profile im klinischen
+   Server steht weiterhin aus.
+
+### Tagesprotokoll
+
+- **Epic-Sandbox-Patienten im MDM (`ch-golden-v2`):**
+  Identifier-Normalisierung im Demografie-Feed (Trim, Dedupe,
+  Blockliste für FHIR-Resource-IDs, MYCHARTLOGIN, WPRINTERNAL,
+  PayerMemberId; US-SSN aus Datenminimierung); Epic-CEID in beiden
+  Site-Varianten als deterministischer MATCH. Live mit «Theodore
+  Mychart» (12 Identifier) verifiziert: 4 identitätsrelevante im MPI,
+  CEID-Probe `certain`, Re-Feed idempotent.
+- **OpenEHR-VACD-Patienten (`ch-golden-v3`):** AHVN13-Normalisierung
+  mit EAN-13-Prüfziffern-Validierung in Feed und Match-Probe
+  (prüfziffernfalsche Demodaten-AHVs — eine davon von zwei Personen
+  geteilt — werden verworfen statt falsch zusammenzuführen);
+  `urn:ietf:rfc:3986`-UUIDs geblockt; VACD-EHR-ID als MATCH-Regel.
+  Live mit allen sechs Sandbox-Patienten verifiziert: getrennte
+  Goldens für Hugo/Max, JOOS-ENGMAN automatisch am Golden des
+  CDA-Patienten. MPI-Bestand je Regelwechsel per Clear+Backfill neu
+  aufgebaut.
+- **Grundsatz AHVN13 ohne Punkte in allen Schreibpfaden:** CDA-Parser
+  normalisiert beim Parsen; `reconcile_mdm_resources` normalisiert
+  FHIR-Bundles in-place. Format in der Middleware, Validität im
+  MPI-Feed. Begründungs-Mail an den VACD-Betreiber (Roeland) entworfen.
+- **Ansible-Aufsetzanleitungen** für Daten-VM und FHIR-/MPI-VM als
+  MD+PDF erstellt (`deploy/ansible-*.md/.pdf`) und als fokussiertes
+  Zip (`omnilink-ansible-fhir-db-20261203.zip`, Regelstand v3) an
+  Linuxfabrik übergeben; zuvor bereits das Gesamtpaket.
+- **MDM-Abfrageweg für Bruno:** Doku `docs/mdm-bruno.md`; neuer
+  BridgeLink-Channel `FHIR-MPI Proxy` Rev. 2 (Port 9081, nur GET +
+  `POST $mdm-match`, sonst 405 mit OperationOutcome — Schutz-Gate
+  vollständig verifiziert inkl. Create/Update/Clear); Caddy-Vhost
+  `mpi.local.omnilink.ch` auf den Proxy umgestellt (ersetzt JeMPI),
+  End-to-End über Bruno bestätigt. Pipe `|` in Querys muss über die
+  Proxys als `%7C` encodiert werden.
+- **Gateway-Vorfall:** Nach BridgeLink-Neustart (Portfreigabe 9081)
+  konnte `api_route_dispatcher` Port 8081 nicht binden — zwei
+  Alt-Channels (`API_to_FHIR_MW_CDA_Convert`,
+  `Test API_Bruno_to_FHIR_Contabo`) waren auf 8081 konfiguriert und
+  gewannen das Deploy-Rennen. Alt-Channels gelöscht, Dispatcher läuft;
+  extern verifiziert. `bridgelink/aktuell/` wieder deckungsgleich mit
+  Live (Dispatcher Rev. 117, MPI-Proxy Rev. 2, HAPI-Proxy Rev. 34).
+- **Tests: 463** (neu: Feed-Normalisierung, AHV-Format, Match-Probe,
+  Parser); unverändert nur die sechs bekannten umgebungsbedingten
+  Ausnahmen.
 
 ## 2026-12-02: MPI-Trennung, Review-UI und erster Produktivdurchlauf
 

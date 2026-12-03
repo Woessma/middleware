@@ -4,6 +4,23 @@ Stand: 2026-12-03 · Regelversion `ch-golden-v3`
 
 ## Aktueller Deploy-Status
 
+### Grundsatz AHVN13 ohne Punkte in allen Schreibpfaden 2026-12-03
+
+Festgelegt: Die AHVN13 wird in allen Schreibpfaden **immer 13-stellig ohne
+Punkte/Leerzeichen** geführt, damit klinischer Server und MPI dieselbe
+Schreibweise tragen und die Identifier-Brücke nie am Format scheitert:
+
+- CDA-Import: `parser/cda/patient_parser.py` normalisiert das Format beim
+  Parsen (Identifier und `patient.ahvn13`).
+- Alle FHIR-Bundle-Pfade (eMediplan, HL7v2, EchoSOS, `/fhir/stabilize`,
+  `/fhir/convert`): `reconcile_mdm_resources` normalisiert die
+  AHVN13-Identifier der Stammdaten-Ressourcen in-place
+  (`normalize_ahvn13_format`/`normalize_resource_ahvn13`).
+- Nur Schreibweise: Werte ohne AHVN13-Form bleiben unverändert; die
+  Prüfziffern-Validierung (und das Verwerfen ungültiger Nummern) bleibt
+  Sache des MPI-Feeds. Der Bestand im klinischen Server war bereits
+  punktfrei; keine Datenmigration nötig.
+
 ### OpenEHR-VACD-Patienten und Regelversion ch-golden-v3 2026-12-03
 
 Analog zur Epic-Festlegung wurde definiert, wie Patienten des
