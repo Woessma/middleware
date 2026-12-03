@@ -1,0 +1,135 @@
+# MDM/MPI per Bruno abfragen
+
+Stand: 2026-12-03 · Regelversion `ch-golden-v3`
+
+Der MPI ist der separate HAPI-Server `hapi-mpi`. Im LAB ist er direkt aus
+dem LAN erreichbar (kein Auth — deshalb nur intern!); in der Zielumgebung
+ausschliesslich aus dem Applikations-Netz.
+
+## Bruno-Environment
+
+```
+vars {
+  mpi: http://10.20.30.212:8091/fhir
+  middleware: http://10.20.30.212:8000
+}
+```
+
+## 1) Alle bestätigten Links anzeigen
+
+- Methode: GET
+- URL: `{{mpi}}/$mdm-query-links?resourceType=Patient&_count=50`
+
+Antwort ist `Parameters`; jeder `link`-Eintrag enthält
+`goldenResourceId`, `sourceResourceId`, `matchResult`
+(`MATCH`/`POSSIBLE_MATCH`/`NO_MATCH`) und `linkSource` (`AUTO`/`MANUAL`).
+Auch für `Practitioner` und `Organization` möglich.
+
+## 2) Offene POSSIBLE_MATCH (Klärungsfälle)
+
+- Methode: GET
+- URL: `{{mpi}}/$mdm-query-links?resourceType=Patient&matchResult=POSSIBLE_MATCH&_count=50`
+
+Komfortabler mit Demografie beider Seiten liefert das die Middleware
+(Keycloak-Bearer nötig, gleiche Clients wie EchoSOS):
+
+- Methode: GET
+- URL: `{{middleware}}/mdm/review/links?resourceType=Patient`
+- Header: `Authorization: Bearer {{token}}`
+
+## 3) Links eines bestimmten Patienten
+
+- Quellen-Sicht: `{{mpi}}/$mdm-query-links?resourceType=Patient&resourceId=Patient/{id}`
+- Golden-Sicht (alle Quellen eines Golden Records):
+  `{{mpi}}/$mdm-query-links?resourceType=Patient&goldenResourceId=Patient/{id}`
+
+Achtung: `{id}` ist eine **MPI-ID**, keine ID des klinischen Servers —
+die Namensräume sind getrennt. Unbekannte IDs liefern 404.
+
+## 4) Identität prüfen: $mdm-match
+
+„Wen kennt der MPI zu diesen Angaben?"
+
+- Methode: POST
+- URL: `{{mpi}}/$mdm-match`
+- Header: `Content-Type: application/fhir+json`
+- Body:
+
+```json
+{
+  "resourceType": "Parameters",
+  "parameter": [
+    {
+      "name": "resource",
+      "resource": {
+        "resourceType": "Patient",
+        "identifier": [
+          { "system": "urn:oid:2.16.756.5.32", "value": "7560528012402" }
+        ],
+        "name": [{ "family": "Beispiel", "given": ["Hugo"] }],
+        "birthDate": "1999-12-31"
+      }
+    },
+    { "name": "resourceType", "valueString": "Patient" }
+  ]
+}
+```
+
+Antwort: `Bundle` mit Kandidaten; `entry.search.score` und die
+`match-grade`-Extension (`certain`/`probable`/`possible`). Sichere
+`MATCH`-Identifier in v3: AHVN13, Epic-CEID (Site .521 und Sandbox .0),
+LUKS-ID, VACD-EHR-ID (`urn:che:epr:ch-vacd:ehr-id`).
+
+Hinweis AHVN13: direkt am MPI matcht nur das normalisierte 13-stellige
+Format ohne Punkte (`7561234567897`). Die Middleware normalisiert bei
+Feed und Match automatisch und verwirft prüfziffernfalsche Nummern.
+
+## 5) Golden Records ansehen
+
+- Einzeln: GET `{{mpi}}/Patient/{goldenId}`
+- Alle Golden Records:
+  GET `{{mpi}}/Patient?_tag=http://hapifhir.io/fhir/NamingSystem/mdm-record-status|GOLDEN_RECORD`
+
+## 6) Entscheidung schreiben: $mdm-update-link
+
+Fachlicher Entscheid zu einem POSSIBLE_MATCH (bevorzugt über die
+Review-Seite `/mdm-review.html`, die protokolliert den Akteur):
+
+- Methode: POST
+- URL: `{{mpi}}/$mdm-update-link`
+- Header: `Content-Type: application/fhir+json`
+- Body:
+
+```json
+{
+  "resourceType": "Parameters",
+  "parameter": [
+    { "name": "goldenResourceId", "valueString": "Patient/{goldenId}" },
+    { "name": "resourceId", "valueString": "Patient/{sourceId}" },
+    { "name": "matchResult", "valueString": "MATCH" }
+  ]
+}
+```
+
+`matchResult`: `MATCH` bestätigt, `NO_MATCH` trennt. Der Link wird zu
+`linkSource: MANUAL`.
+
+## cURL-Alternative
+
+```bash
+curl "http://10.20.30.212:8091/fhir/\$mdm-query-links?resourceType=Patient&_count=50"
+
+curl -X POST "http://10.20.30.212:8091/fhir/\$mdm-match" \
+  -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Parameters","parameter":[{"name":"resource","resource":{"resourceType":"Patient","identifier":[{"system":"urn:oid:2.16.756.5.32","value":"7560528012402"}]}},{"name":"resourceType","valueString":"Patient"}]}'
+```
+
+## Hinweise
+
+- Der MPI hält nur Demografie, Identifier und Links — klinische Daten
+  liegen ausschliesslich auf dem klinischen Server (`:8090`).
+- Schreibende Tests bitte nur mit synthetischen Patienten; danach
+  aufräumen (`$mdm-clear` wirkt global — nicht auf dem gefüllten MPI
+  verwenden, stattdessen Review-Entscheid oder gezieltes DELETE).
+- `$mdm-match` auf dem klinischen Server antwortet absichtlich mit
+  HTTP 400 (MDM dort deaktiviert).
