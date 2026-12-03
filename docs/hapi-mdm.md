@@ -1,8 +1,35 @@
 # HAPI FHIR: Master Data Management (MDM)
 
-Stand: 2026-12-03 · Regelversion `ch-golden-v2`
+Stand: 2026-12-03 · Regelversion `ch-golden-v3`
 
 ## Aktueller Deploy-Status
+
+### OpenEHR-VACD-Patienten und Regelversion ch-golden-v3 2026-12-03
+
+Analog zur Epic-Festlegung wurde definiert, wie Patienten des
+OpenEHR-VACD-Referenzservers (`vaccination-demo.raly.ch`) im MPI angelegt
+werden:
+
+- **AHVN13-Normalisierung mit Prüfziffern-Validierung** im Feed und in der
+  `$mdm-match`-Probe: Das Punktformat (`756.1234.5678.97`) wird auf
+  13 Ziffern normalisiert; formal oder prüfziffernmässig (EAN-13) ungültige
+  Nummern werden mit Warnlog verworfen und treiben keine MATCH-Entscheide.
+  Hintergrund: Die VACD-Demodaten enthalten zwei prüfziffernfalsche AHVs,
+  eine davon von **zwei verschiedenen Personen geteilt** — ohne Validierung
+  hätte der MPI Hugo Beispiel und Max Muster hart zusammengeführt.
+- **Blockliste erweitert** um `urn:ietf:rfc:3986` (volatile
+  Ressourcen-/Feed-UUIDs).
+- **Regelversion `ch-golden-v3`:** `urn:che:epr:ch-vacd:ehr-id` (stabile
+  Quell-ID des Impfdossier-Systems) ist deterministischer `MATCH`-Identifier.
+- Die `$mdm-match`-Probe sendet generell nur noch das normalisierte,
+  identitätsrelevante Identifier-Set.
+
+Live verifiziert mit allen sechs Sandbox-Patienten: drei ungültige AHVs
+verworfen; Hugo Beispiel und Max Muster erhielten **getrennte** Golden
+Records; der EPR-Patient JOOS-ENGMAN (gültige AHV + Epic-CEID) wurde korrekt
+mit dem bestehenden CDA-Patient am selben Golden Record verknüpft; Hugos
+MPI-Record enthält nur die VACD-EHR-ID. Nach dem Test wurde der MPI-Bestand
+per Clear und Backfill unter v3 neu aufgebaut.
 
 ### Epic-Sandbox-Patienten und Regelversion ch-golden-v2 2026-12-03
 

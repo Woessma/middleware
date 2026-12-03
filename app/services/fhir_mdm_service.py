@@ -1,4 +1,5 @@
 import copy
+import logging
 import re
 
 import requests
@@ -16,6 +17,8 @@ MDM_RESOURCE_TYPES = {"Patient", "Practitioner", "Organization"}
 MATCH_GRADES = {"certain", "probable", "possible"}
 MDM_RECORD_STATUS_SYSTEM = "http://hapifhir.io/fhir/NamingSystem/mdm-record-status"
 
+logger = logging.getLogger(__name__)
+
 MDM_DEMOGRAPHIC_FIELDS = {
     "Patient": ("identifier", "active", "name", "telecom", "gender", "birthDate", "address"),
     "Practitioner": ("identifier", "active", "name", "telecom", "gender", "address"),
@@ -30,12 +33,33 @@ MPI_IDENTIFIER_SYSTEM_BLOCKLIST = {
     "http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id",
     "https://open.epic.com/FHIR/StructureDefinition/PayerMemberId",
     "urn:oid:2.16.840.1.113883.4.1",
+    # Volatile Ressourcen-/Feed-UUIDs (z. B. OpenEHR-VACD-Referenzserver).
+    "urn:ietf:rfc:3986",
 }
 # Epic-Site-abhaengige OIDs: MYCHARTLOGIN (….878082.110) und
 # WPRINTERNAL (…. 878082) je Site-Praefix.
 _MPI_IDENTIFIER_BLOCKPATTERN = re.compile(
     r"^urn:oid:1\.2\.840\.114350\.1\.13\.[0-9.]+\.878082(\.\d+)?$"
 )
+
+AHVN13_SYSTEM = "urn:oid:2.16.756.5.32"
+
+
+def _normalized_ahvn13(value: str) -> str | None:
+    """AHVN13 auf 13 Ziffern normalisieren und EAN-13-Prüfziffer validieren.
+
+    Akzeptiert auch das Punktformat (756.1234.5678.97). Liefert None für
+    formal oder prüfziffernmässig ungültige Werte — solche Nummern sind
+    nicht identitätsfähig und dürfen keine MATCH-Entscheide treiben.
+    """
+    digits = re.sub(r"[.\s]", "", value)
+    if not re.fullmatch(r"756\d{10}", digits):
+        return None
+    checksum = (10 - sum(
+        int(digit) * (1 if index % 2 == 0 else 3)
+        for index, digit in enumerate(digits[:12])
+    ) % 10) % 10
+    return digits if checksum == int(digits[12]) else None
 
 
 def mpi_identity_identifiers(resource: dict) -> list[dict]:
@@ -57,6 +81,14 @@ def mpi_identity_identifiers(resource: dict) -> list[dict]:
             continue
         if system in MPI_IDENTIFIER_SYSTEM_BLOCKLIST or _MPI_IDENTIFIER_BLOCKPATTERN.fullmatch(system):
             continue
+        if system == AHVN13_SYSTEM:
+            normalized = _normalized_ahvn13(value)
+            if normalized is None:
+                logger.warning(
+                    "AHVN13 mit ungueltiger Pruefziffer verworfen (nicht identitaetsfaehig)"
+                )
+                continue
+            value = normalized
         key = (system, value)
         if key in seen:
             continue
@@ -116,9 +148,15 @@ def find_mdm_matches(resource: dict, fhir_base: str | None = None):
     if resource_type not in MDM_RESOURCE_TYPES:
         raise ValueError("Unsupported MDM resourceType")
 
+    # Probe mit normalisierten, identitaetsrelevanten Identifiern — der MPI
+    # haelt nur solche; technische/ungueltige wuerden nie matchen.
+    probe = resource
+    if resource.get("identifier"):
+        probe = {**resource, "identifier": mpi_identity_identifiers(resource)}
+
     url = f"{fhir_base.rstrip('/')}/$mdm-match"
     parameters = [
-        {"name": "resource", "resource": resource},
+        {"name": "resource", "resource": probe},
         {"name": "resourceType", "valueString": resource_type},
     ]
 

@@ -444,5 +444,52 @@ class MpiFeedAndResolutionTests(unittest.TestCase):
         search.assert_not_called()
 
 
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_normalizes_and_validates_ahvn13_and_drops_volatile_uuids(self, put):
+        put.return_value.json.return_value = {"resourceType": "Patient", "id": "mpi-11"}
+        resource = {
+            "resourceType": "Patient",
+            "identifier": [
+                # gueltig, Punktformat -> normalisiert auf 13 Ziffern
+                {"system": "urn:oid:2.16.756.5.32", "value": "756.1234.5678.97"},
+                # Pruefziffer falsch (VACD-Demodaten) -> verworfen
+                {"system": "urn:oid:2.16.756.5.32", "value": "756.4231.6587.09"},
+                # volatile Ressourcen-UUID -> verworfen
+                {"system": "urn:ietf:rfc:3986", "value": "urn:uuid:a80c6e86"},
+                # stabile Quell-ID des VACD-Systems -> bleibt
+                {"system": "urn:che:epr:ch-vacd:ehr-id", "value": "urn:uuid:274f4ca9"},
+            ],
+            "name": [{"family": "Beispiel"}],
+        }
+
+        self.assertEqual(feed_mdm_demographics(resource), "mpi-11")
+
+        self.assertEqual(put.call_args.kwargs["json"]["identifier"], [
+            {"system": "urn:oid:2.16.756.5.32", "value": "7561234567897"},
+            {"system": "urn:che:epr:ch-vacd:ehr-id", "value": "urn:uuid:274f4ca9"},
+        ])
+
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.post")
+    def test_match_probe_uses_normalized_identifiers(self, post):
+        response = Mock()
+        response.json.return_value = {"resourceType": "Bundle", "entry": []}
+        post.return_value = response
+
+        find_mdm_matches({
+            "resourceType": "Patient",
+            "identifier": [
+                {"system": "urn:oid:2.16.756.5.32", "value": "756.1234.5678.97"},
+                {"system": "urn:ietf:rfc:3986", "value": "urn:uuid:x"},
+            ],
+        })
+
+        probe = post.call_args.kwargs["json"]["parameter"][0]["resource"]
+        self.assertEqual(probe["identifier"], [
+            {"system": "urn:oid:2.16.756.5.32", "value": "7561234567897"},
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 {
-  "version": "ch-golden-v2",
+  "version": "ch-golden-v3",
   "mdmTypes": [
     "Patient",
     "Practitioner",
@@ -108,6 +108,15 @@
       }
     },
     {
+      "name": "patient-vacd-ehr-id",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:che:epr:ch-vacd:ehr-id"
+      }
+    },
+    {
       "name": "patient-luks-id",
       "resourceType": "Patient",
       "resourcePath": "identifier",
@@ -209,6 +218,7 @@
     "patient-epic-id": "MATCH",
     "patient-epic-ceid": "MATCH",
     "patient-epic-ceid-sandbox": "MATCH",
+    "patient-vacd-ehr-id": "MATCH",
     "patient-luks-id": "MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-phone": "MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-postalcode": "POSSIBLE_MATCH",
