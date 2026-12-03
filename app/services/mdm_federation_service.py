@@ -70,7 +70,10 @@ def mdm_sources() -> list[dict]:
             "label": "Epic",
             "base": os.getenv("EPIC_FHIR_BASE_URL", ""),
             "query_systems": list(EPIC_CEID_SYSTEMS),
-            "mode": "everything",
+            # Epic kennt kein Patient/$everything (404); Patient/$summary
+            # liefert das kuratierte IPS-Dokument (Allergien, Impfungen,
+            # Medikation, Probleme) in einem Aufruf.
+            "mode": "summary",
             # Statisches Token hat Vorrang; sonst Backend-OAuth2 mit
             # JWT-Client-Assertion (epic_oauth_service).
             "token": os.getenv("EPIC_FHIR_TOKEN", ""),
@@ -280,6 +283,20 @@ def _fetch_source_resources(source: dict, patient_id: str) -> list[dict]:
             params={"_count": 500},
             headers=_headers(source),
             timeout=30,
+        )
+        response.raise_for_status()
+        for entry in response.json().get("entry") or []:
+            resource = entry.get("resource") if isinstance(entry, dict) else None
+            if isinstance(resource, dict) and resource.get("resourceType") != "OperationOutcome":
+                resources.append(resource)
+        return resources
+
+    if source["mode"] == "summary":
+        # IPS-Dokument (Patient/$summary): Document-Bundle flach uebernehmen.
+        response = requests.get(
+            f"{base}/Patient/{patient_id}/$summary",
+            headers=_headers(source),
+            timeout=60,
         )
         response.raise_for_status()
         for entry in response.json().get("entry") or []:

@@ -43,11 +43,18 @@ optional `EPIC_FHIR_TOKEN_URL` (Default fhir.epic.com) und
 `EPIC_JWKS_KID`. Ein statisches `EPIC_FHIR_TOKEN` hat Vorrang.
 
 Live verifiziert gegen die Epic-Sandbox: Token-Bezug und
-Patient-Suche funktionieren (Camila Lopez, Sandbox-CEID
-`FHRCRG935DXX5JK`, System `….13.0.1.7.3.688884.100`). Die CEID des
-CDA-Patienten (`LUTLF9V92B76VNP`, Produktiv-Site `.521`) existiert in
-der Sandbox erwartungsgemäss nicht — für einen föderierten
-Epic-Treffer braucht der MPI einen Patienten mit Sandbox-CEID.
+Patient-Suche funktionieren. Epic kennt kein `Patient/$everything`
+(404); die Quelle nutzt deshalb **`Patient/$summary`** (IPS-Dokument:
+Patient, Allergien, Impfungen, Medikation inkl. Medication-Ressourcen,
+Probleme, Composition) — ein Aufruf statt vieler Einzelabfragen.
+End-to-End-Test mit Sandbox-Patient **Theodore Mychart**
+(CEID `FHRLKWL8GC2VVFS`, System `….13.0.1.7.3.688884.100`,
+Geburtsdatum 1948-07-07): Demografie per `feed_mdm_demographics` in
+den MPI aufgenommen (Source 1225/Golden 1226; Blockliste filterte
+MYCHARTLOGIN/WPRINTERNAL/PayerMemberId/FHIR-IDs), föderierte Suche +
+Abruf lieferten **23 Ressourcen aus Epic**. Die CEID des
+CDA-Patienten (`LUTLF9V92B76VNP`) stammt von der Produktiv-Site
+`.521` und existiert in der Sandbox erwartungsgemäss nicht.
 
 Live verifiziert mit JOOS-ENGMAN (real in beiden Quellen): Suche fand
 den Golden mit Quellenübersicht; der Abruf aggregierte **55 Ressourcen

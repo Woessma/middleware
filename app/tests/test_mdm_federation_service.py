@@ -117,6 +117,30 @@ class FederatedEverythingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             federated_patient_everything("s1")
 
+    @patch("services.mdm_federation_service.requests.get")
+    def test_summary_mode_flattens_document_bundle(self, get):
+        from services.mdm_federation_service import _fetch_source_resources
+
+        get.return_value = Mock(status_code=200, **{"json.return_value": {
+            "resourceType": "Bundle", "type": "document",
+            "entry": [
+                {"resource": {"resourceType": "Composition", "id": "c1"}},
+                {"resource": {"resourceType": "Immunization", "id": "i1"}},
+                {"resource": {"resourceType": "OperationOutcome"}},
+            ],
+        }})
+        source = {"key": "epic", "base": "https://epic.example/R4",
+                  "mode": "summary", "token": "tok"}
+
+        resources = _fetch_source_resources(source, "pat-1")
+
+        (url,), kwargs = get.call_args
+        self.assertEqual(url, "https://epic.example/R4/Patient/pat-1/$summary")
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer tok")
+        self.assertEqual(
+            [r["resourceType"] for r in resources], ["Composition", "Immunization"]
+        )
+
 
 class FederationEndpointTests(unittest.TestCase):
     def test_endpoints_require_auth(self):

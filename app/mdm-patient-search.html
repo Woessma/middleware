@@ -268,8 +268,10 @@
         case "Immunization":
           return codingDisplay(resource.vaccineCode) || resource.id || "";
         case "MedicationStatement":
+        case "MedicationRequest":
           return codingDisplay(resource.medicationCodeableConcept)
-            || (resource.medicationReference && resource.medicationReference.reference)
+            || (resource.medicationReference && (resource.medicationReference.display
+              || resource.medicationReference.reference))
             || resource.id || "";
         case "Encounter":
           return codingDisplay(resource.type && resource.type[0])
@@ -409,10 +411,12 @@
 
       renderSummaryTable(target, "Medikationen",
         ["Medikation", "Dosierung", "Autor", "Status", "Quelle"],
-        mergeRows(byType("MedicationStatement").map(r => {
+        mergeRows([...byType("MedicationStatement"), ...byType("MedicationRequest")].map(r => {
           const medication = codingDisplay(r.medicationCodeableConcept)
-            || (r.medicationReference && r.medicationReference.reference);
-          const dosage = (r.dosage || []).map(d => d.text).filter(Boolean).join("; ");
+            || (r.medicationReference && (r.medicationReference.display
+              || r.medicationReference.reference));
+          const dosage = (r.dosage || r.dosageInstruction || [])
+            .map(d => d.text).filter(Boolean).join("; ");
           return {
             key: rowKey([medication, dosage]),
             cells: [medication, dosage, resourceAuthor(r), r.status],
@@ -476,6 +480,7 @@
         })));
 
       const summarized = new Set(["Patient", "Observation", "MedicationStatement",
+        "MedicationRequest",
         "Condition", "AllergyIntolerance", "Immunization", "Encounter"]);
       [...new Set(resources.map(r => r.resourceType))]
         .filter(type => !summarized.has(type)).sort()
