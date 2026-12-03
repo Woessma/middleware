@@ -1,8 +1,36 @@
 # HAPI FHIR: Master Data Management (MDM)
 
-Stand: 2026-12-02 · Regelversion `ch-golden-v1`
+Stand: 2026-12-03 · Regelversion `ch-golden-v2`
 
 ## Aktueller Deploy-Status
+
+### Epic-Sandbox-Patienten und Regelversion ch-golden-v2 2026-12-03
+
+Für Patienten aus der EPIC-FHIR-Sandbox wurde festgelegt, wie sie im MPI
+angelegt werden:
+
+- **Identifier-Normalisierung im Demografie-Feed**
+  (`mpi_identity_identifiers` in `fhir_mdm_service.py`): System/Wert werden
+  getrimmt, (System, Wert)-Duplikate entfernt (z. B. Epic `INTERNAL` mit
+  führenden Leerzeichen gegen `EXTERNAL`). Nicht in den MPI übertragen
+  werden technische bzw. volatile Systeme (Epic FHIR-Resource-IDs DSTU2/STU3,
+  `MYCHARTLOGIN`, `WPRINTERNAL` je Site-OID, `PayerMemberId`) sowie aus
+  Datenminimierung die US-SSN (`urn:oid:2.16.840.1.113883.4.1`). Der
+  konditionale Upsert-Schlüssel basiert auf dem normalisierten Set.
+- **Regelversion `ch-golden-v2`:** Die Epic-CEID ist jetzt deterministischer
+  `MATCH`-Identifier in zwei Site-Varianten —
+  `urn:oid:1.2.840.114350.1.13.521.3.7.3.688884.100` (CDA-Quelle) und
+  `urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100` (Sandbox). Versioniert
+  unter `deploy/hapi-mpi/mdm-rules.json`, live eingespielt.
+- Nach dem Regelwechsel wurde der MPI-Bestand neu aufgebaut
+  (`$mdm-clear`, Löschung, Backfill aus dem klinischen Bestand); der
+  CDA-Patient ist unter v2 erneut verknüpft (`MATCH`).
+
+Live verifiziert mit dem Sandbox-Patient «Theodore Mychart» (12 Identifier):
+Im MPI landeten genau CEID, EPIC-ID, EXTERNAL (getrimmt/dedupliziert) und
+EPI-MRN; keine Extensions, keine Kontakt-/Kommunikationsdaten, keine SSN.
+Eine CEID-only-Probe lieferte `$mdm-match` mit Grade `certain`; der
+Re-Feed war idempotent (gleicher Source-Record).
 
 ### Erster CDA-Echtimport über die neue Architektur 2026-12-02
 

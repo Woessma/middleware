@@ -370,6 +370,38 @@ class MpiFeedAndResolutionTests(unittest.TestCase):
         )
         put.assert_not_called()
 
+    @patch("services.fhir_mdm_service.MDM_BASE", "http://mpi-server:8080/fhir")
+    @patch("services.fhir_mdm_service.requests.put")
+    def test_feed_filters_technical_and_sensitive_epic_identifiers(self, put):
+        put.return_value.json.return_value = {"resourceType": "Patient", "id": "mpi-9"}
+        resource = {
+            "resourceType": "Patient",
+            "identifier": [
+                {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100", "value": "FHRLKWL8GC2VVFS"},
+                {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.2.698084", "value": "Z4575"},
+                {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.2.698084", "value": "     Z4575"},
+                {"system": "http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id", "value": "e63wRTb"},
+                {"system": "http://open.epic.com/FHIR/StructureDefinition/patient-dstu2-fhir-id", "value": "T81lum"},
+                {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.3.878082.110", "value": "MYCHARTTEDDY"},
+                {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.2.878082", "value": "19"},
+                {"system": "https://open.epic.com/FHIR/StructureDefinition/PayerMemberId", "value": "530002010"},
+                {"system": "urn:oid:2.16.840.1.113883.4.1", "value": "437-32-4199"},
+            ],
+            "name": [{"family": "Mychart"}],
+        }
+
+        self.assertEqual(feed_mdm_demographics(resource), "mpi-9")
+
+        expected = [
+            {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100", "value": "FHRLKWL8GC2VVFS"},
+            {"system": "urn:oid:1.2.840.114350.1.13.0.1.7.2.698084", "value": "Z4575"},
+        ]
+        self.assertEqual(put.call_args.kwargs["json"]["identifier"], expected)
+        self.assertEqual(
+            put.call_args.kwargs["params"]["identifier"],
+            [f"{item['system']}|{item['value']}" for item in expected],
+        )
+
     @patch("services.fhir_mdm_service.find_existing_resource_by_identifier")
     @patch("services.fhir_mdm_service.find_mdm_match")
     def test_resolve_merges_golden_and_own_identifiers_for_clinical_lookup(self, match, search):

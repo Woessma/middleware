@@ -22,6 +22,48 @@ MDM_DEMOGRAPHIC_FIELDS = {
     "Organization": ("identifier", "active", "name", "alias", "telecom", "address"),
 }
 
+# Identifier-Systeme, die nicht in den MPI uebertragen werden: technische
+# bzw. volatile Kennungen (FHIR-Server-IDs, Portal-Logins, Abrechnung) und
+# besonders schuetzenswerte Merkmale (US-SSN, Datenminimierung).
+MPI_IDENTIFIER_SYSTEM_BLOCKLIST = {
+    "http://open.epic.com/FHIR/StructureDefinition/patient-dstu2-fhir-id",
+    "http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id",
+    "https://open.epic.com/FHIR/StructureDefinition/PayerMemberId",
+    "urn:oid:2.16.840.1.113883.4.1",
+}
+# Epic-Site-abhaengige OIDs: MYCHARTLOGIN (….878082.110) und
+# WPRINTERNAL (…. 878082) je Site-Praefix.
+_MPI_IDENTIFIER_BLOCKPATTERN = re.compile(
+    r"^urn:oid:1\.2\.840\.114350\.1\.13\.[0-9.]+\.878082(\.\d+)?$"
+)
+
+
+def mpi_identity_identifiers(resource: dict) -> list[dict]:
+    """Identitaetsrelevante Identifier fuer den MPI-Feed.
+
+    Trimmt System und Wert, verwirft leere sowie blockierte Systeme und
+    entfernt (System, Wert)-Duplikate unter Beibehaltung der Reihenfolge.
+    """
+    identifiers = resource.get("identifier") or []
+    if isinstance(identifiers, dict):
+        identifiers = [identifiers]
+    cleaned, seen = [], set()
+    for item in identifiers:
+        if not isinstance(item, dict):
+            continue
+        system = (item.get("system") or "").strip()
+        value = (item.get("value") or "").strip() if isinstance(item.get("value"), str) else item.get("value")
+        if not system or not value or not isinstance(value, str):
+            continue
+        if system in MPI_IDENTIFIER_SYSTEM_BLOCKLIST or _MPI_IDENTIFIER_BLOCKPATTERN.fullmatch(system):
+            continue
+        key = (system, value)
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append({"system": system, "value": value})
+    return cleaned
+
 
 class FhirMdmLookupError(RuntimeError):
     pass
@@ -192,13 +234,10 @@ def feed_mdm_demographics(resource: dict) -> str | None:
     resource_type = resource.get("resourceType")
     if resource_type not in MDM_RESOURCE_TYPES:
         raise ValueError("Unsupported MDM resourceType")
-    identifiers = resource.get("identifier") or []
-    if isinstance(identifiers, dict):
-        identifiers = [identifiers]
+    identity = mpi_identity_identifiers(resource)
     upsert_tokens = [
         f"{_escape_search_token(item['system'])}|{_escape_search_token(item['value'])}"
-        for item in identifiers
-        if isinstance(item, dict) and item.get("system") and item.get("value")
+        for item in identity
     ]
     if not upsert_tokens:
         return None
@@ -211,6 +250,8 @@ def feed_mdm_demographics(resource: dict) -> str | None:
             if field in resource
         }
     )
+    # Nur die normalisierten, identitaetsrelevanten Identifier in den MPI.
+    demographics["identifier"] = identity
     response = requests.put(
         f"{MDM_BASE.rstrip('/')}/{resource_type}",
         # Alle Identifier als UND-Bedingung: jede Quelle behaelt ihren eigenen

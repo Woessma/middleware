@@ -1,5 +1,5 @@
 {
-  "version": "ch-golden-v1",
+  "version": "ch-golden-v2",
   "mdmTypes": [
     "Patient",
     "Practitioner",
@@ -87,6 +87,24 @@
       "matcher": {
         "algorithm": "IDENTIFIER",
         "identifierSystem": "https://epic.example.ch/fhir/sid/patient-id"
+      }
+    },
+    {
+      "name": "patient-epic-ceid",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:oid:1.2.840.114350.1.13.521.3.7.3.688884.100"
+      }
+    },
+    {
+      "name": "patient-epic-ceid-sandbox",
+      "resourceType": "Patient",
+      "resourcePath": "identifier",
+      "matcher": {
+        "algorithm": "IDENTIFIER",
+        "identifierSystem": "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100"
       }
     },
     {
@@ -189,6 +207,8 @@
   "matchResultMap": {
     "patient-ahvn13": "MATCH",
     "patient-epic-id": "MATCH",
+    "patient-epic-ceid": "MATCH",
+    "patient-epic-ceid-sandbox": "MATCH",
     "patient-luks-id": "MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-phone": "MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-postalcode": "POSSIBLE_MATCH",
