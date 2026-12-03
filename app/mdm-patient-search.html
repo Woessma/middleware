@@ -22,8 +22,9 @@
       margin: 1rem 0;
     }
     label { display: grid; gap: 0.35rem; font-weight: 600; }
+    [hidden] { display: none !important; }
     input, select, button { font: inherit; }
-    input[type="text"], input[type="date"] {
+    input[type="text"], input[type="date"], select {
       box-sizing: border-box;
       width: 100%;
       border: 1px solid #aeb8c7;
@@ -113,19 +114,40 @@
 
   <section class="card" aria-labelledby="search-heading">
     <h2 id="search-heading">1. Suche (MPI)</h2>
+    <p class="muted">MPI per Identifier oder mit Nachname, Vorname und Geburtsdatum
+      durchsuchen. Treffer erscheinen einmal pro Golden Patient.</p>
     <div class="row">
-      <label for="family">Nachname
+      <label for="searchType">Suchkriterium
+        <select id="searchType">
+          <option value="identifier">Identifier (System + Wert)</option>
+          <option value="demographics" selected>Nachname, Vorname und Geburtsdatum</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label for="identifierSystem" id="identifierSystemField" hidden>Identifier-System (URI)
+        <select id="identifierSystem">
+          <option value="">Bitte auswählen</option>
+          <option value="urn:oid:2.16.756.5.32">AHVN13 / NAVS13</option>
+          <option value="urn:oid:2.16.756.5.30.1.127.3.10.3">EPR-SPID</option>
+          <option value="urn:oid:2.16.756.5.30.1.123.100.1.1.1">Versicherungskartennummer</option>
+          <option value="custom">Eigene URI eingeben</option>
+        </select>
+      </label>
+      <label for="identifierSystemCustom" id="customIdentifierSystemField" hidden>Eigene Identifier-System-URI
+        <input id="identifierSystemCustom" type="text" autocomplete="off">
+      </label>
+      <label for="identifierValue" id="identifierValueField" hidden>Identifier-Wert
+        <input id="identifierValue" type="text" autocomplete="off">
+      </label>
+      <label for="family" id="familyField">Nachname
         <input id="family" type="text" autocomplete="off">
       </label>
-      <label for="given">Vorname
+      <label for="given" id="givenField">Vorname
         <input id="given" type="text" autocomplete="off">
       </label>
-      <label for="birthdate">Geburtsdatum
+      <label for="birthdate" id="birthdateField">Geburtsdatum
         <input id="birthdate" type="date">
-      </label>
-      <label for="identifier">Identifier (System|Wert, optional)
-        <input id="identifier" type="text" autocomplete="off"
-               placeholder="urn:oid:2.16.756.5.32|7561234567897">
       </label>
       <div class="actions">
         <button id="search" type="button">Suchen</button>
@@ -265,6 +287,34 @@
       return tag?.display || tag?.code || "?";
     }
 
+    function fmtDate(value) {
+      // Mitternacht-UTC-Zeitstempel auf das reine Datum kuerzen
+      return value
+        ? String(value).replace(/T00:00:00(?:\.\d+)?(?:\+00:00|Z)?$/, "")
+        : value;
+    }
+
+    function rowKey(parts) {
+      return parts.map(p => String(p ?? "").trim().toLowerCase()).join("§");
+    }
+
+    // Fasst inhaltlich gleiche Zeilen aus mehreren Quellen zu einer zusammen:
+    // Quellen werden mit " + " verbunden, abweichende Zellwerte mit " | ".
+    function mergeRows(records) {
+      const map = new Map();
+      records.forEach(({ key, cells, source }) => {
+        if (!map.has(key)) map.set(key, { cells: cells.map(() => []), sources: [] });
+        const entry = map.get(key);
+        cells.forEach((value, i) => {
+          const text = value === undefined || value === null ? "" : String(value);
+          if (text && !entry.cells[i].includes(text)) entry.cells[i].push(text);
+        });
+        if (!entry.sources.includes(source)) entry.sources.push(source);
+      });
+      return [...map.values()].map(entry =>
+        [...entry.cells.map(values => values.join(" | ")), entry.sources.join(" + ")]);
+    }
+
     function renderSummaryTable(target, title, headers, rows) {
       if (!rows.length) return;
       const section = document.createElement("section");
@@ -333,67 +383,97 @@
 
       renderSummaryTable(target, "Patient",
         ["Name", "Geburtsdatum", "Geschlecht", "Identifier", "Quelle"],
-        byType("Patient").map(r => [
-          humanName(r), r.birthDate, r.gender,
-          (r.identifier || []).map(i => `${i.system || ""}|${i.value || ""}`).join("; "),
-          resourceSource(r),
-        ]));
+        mergeRows(byType("Patient").map(r => ({
+          key: rowKey([humanName(r), r.birthDate]),
+          cells: [humanName(r), r.birthDate, r.gender,
+            (r.identifier || []).map(i => `${i.system || ""}|${i.value || ""}`).join("; ")],
+          source: resourceSource(r),
+        }))));
 
       ["Vitalzeichen", "Labor", "Sozialanamnese", "Weitere Beobachtungen"].forEach(category => {
         renderSummaryTable(target, category,
           ["Datum", "Befund", "Wert", "Autor", "Status", "Quelle"],
-          byType("Observation").filter(r => observationCategory(r) === category).map(r => [
-            r.effectiveDateTime || r.issued
-              || (r.effectivePeriod && r.effectivePeriod.start),
-            codingDisplay(r.code), observationValue(r), resourceAuthor(r),
-            r.status, resourceSource(r),
-          ]));
+          mergeRows(byType("Observation")
+            .filter(r => observationCategory(r) === category).map(r => {
+              const date = fmtDate(r.effectiveDateTime || r.issued
+                || (r.effectivePeriod && r.effectivePeriod.start));
+              const code = codingDisplay(r.code);
+              const value = observationValue(r);
+              return {
+                key: rowKey([date, code, value]),
+                cells: [date, code, value, resourceAuthor(r), r.status],
+                source: resourceSource(r),
+              };
+            })));
       });
 
       renderSummaryTable(target, "Medikationen",
         ["Medikation", "Dosierung", "Autor", "Status", "Quelle"],
-        byType("MedicationStatement").map(r => [
-          codingDisplay(r.medicationCodeableConcept)
-            || (r.medicationReference && r.medicationReference.reference),
-          (r.dosage || []).map(d => d.text).filter(Boolean).join("; "),
-          resourceAuthor(r), r.status, resourceSource(r),
-        ]));
+        mergeRows(byType("MedicationStatement").map(r => {
+          const medication = codingDisplay(r.medicationCodeableConcept)
+            || (r.medicationReference && r.medicationReference.reference);
+          const dosage = (r.dosage || []).map(d => d.text).filter(Boolean).join("; ");
+          return {
+            key: rowKey([medication, dosage]),
+            cells: [medication, dosage, resourceAuthor(r), r.status],
+            source: resourceSource(r),
+          };
+        })));
 
       renderSummaryTable(target, "Probleme",
         ["Problem", "Beginn", "Status", "Quelle"],
-        byType("Condition").map(r => [
-          codingDisplay(r.code), r.onsetDateTime || r.recordedDate,
-          codingDisplay(r.clinicalStatus), resourceSource(r),
-        ]));
+        mergeRows(byType("Condition").map(r => {
+          const problem = codingDisplay(r.code);
+          const onset = fmtDate(r.onsetDateTime || r.recordedDate);
+          return {
+            key: rowKey([problem, String(onset ?? "").slice(0, 10)]),
+            cells: [problem, onset, codingDisplay(r.clinicalStatus)],
+            source: resourceSource(r),
+          };
+        })));
 
       renderSummaryTable(target, "Allergien und Unverträglichkeiten",
         ["Allergie", "Reaktion", "Kritikalität", "Status", "Quelle"],
-        byType("AllergyIntolerance").map(r => [
-          codingDisplay(r.code),
-          (r.reaction || []).map(reaction => {
-            const manifestations = (reaction.manifestation || [])
-              .map(codingDisplay).filter(Boolean).join(", ");
-            return [manifestations, reaction.description, reaction.severity]
-              .filter(Boolean).join(" · ");
-          }).filter(Boolean).join("; "),
-          r.criticality, codingDisplay(r.clinicalStatus), resourceSource(r),
-        ]));
+        mergeRows(byType("AllergyIntolerance").map(r => {
+          const allergy = codingDisplay(r.code);
+          return {
+            key: rowKey([allergy]),
+            cells: [allergy,
+              (r.reaction || []).map(reaction => {
+                const manifestations = (reaction.manifestation || [])
+                  .map(codingDisplay).filter(Boolean).join(", ");
+                return [manifestations, reaction.description, reaction.severity]
+                  .filter(Boolean).join(" · ");
+              }).filter(Boolean).join("; "),
+              r.criticality, codingDisplay(r.clinicalStatus)],
+            source: resourceSource(r),
+          };
+        })));
 
       renderSummaryTable(target, "Impfungen",
         ["Datum", "Impfstoff", "Charge", "Autor", "Status", "Quelle"],
-        byType("Immunization").map(r => [
-          r.occurrenceDateTime || r.recorded, codingDisplay(r.vaccineCode),
-          r.lotNumber, resourceAuthor(r), r.status, resourceSource(r),
-        ]));
+        mergeRows(byType("Immunization").map(r => {
+          const date = fmtDate(r.occurrenceDateTime || r.recorded);
+          const vaccine = codingDisplay(r.vaccineCode);
+          return {
+            key: rowKey([String(date ?? "").slice(0, 10), vaccine, r.lotNumber]),
+            cells: [date, vaccine, r.lotNumber, resourceAuthor(r), r.status],
+            source: resourceSource(r),
+          };
+        })));
 
       renderSummaryTable(target, "Begegnungen",
         ["Beginn", "Typ", "Autor", "Status", "Quelle"],
-        byType("Encounter").map(r => [
-          r.period && r.period.start,
-          (r.type || []).map(codingDisplay).filter(Boolean).join("; ")
-            || codingDisplay(r.class),
-          resourceAuthor(r), r.status, resourceSource(r),
-        ]));
+        mergeRows(byType("Encounter").map(r => {
+          const start = fmtDate(r.period && r.period.start);
+          const type = (r.type || []).map(codingDisplay).filter(Boolean).join("; ")
+            || codingDisplay(r.class);
+          return {
+            key: rowKey([start, type]),
+            cells: [start, type, resourceAuthor(r), r.status],
+            source: resourceSource(r),
+          };
+        })));
 
       const summarized = new Set(["Patient", "Observation", "MedicationStatement",
         "Condition", "AllergyIntolerance", "Immunization", "Encounter"]);
@@ -402,9 +482,14 @@
         .forEach(type => {
           renderSummaryTable(target, type,
             ["Eintrag", "Autor / Beteiligte", "Status", "Quelle"],
-            byType(type).map(r => [
-              resourceDisplay(r), resourceAuthor(r), r.status, resourceSource(r),
-            ]));
+            mergeRows(byType(type).map(r => {
+              const display = resourceDisplay(r);
+              return {
+                key: rowKey([display, r.status]),
+                cells: [display, resourceAuthor(r), r.status],
+                source: resourceSource(r),
+              };
+            })));
         });
     }
 
@@ -450,16 +535,52 @@
       });
     }
 
+    const searchType = document.getElementById("searchType");
+    const identifierSystem = document.getElementById("identifierSystem");
+
+    function updateSearchFields() {
+      const identifierMode = searchType.value === "identifier";
+      document.getElementById("identifierSystemField").hidden = !identifierMode;
+      document.getElementById("identifierValueField").hidden = !identifierMode;
+      document.getElementById("customIdentifierSystemField").hidden =
+        !identifierMode || identifierSystem.value !== "custom";
+      document.getElementById("familyField").hidden = identifierMode;
+      document.getElementById("givenField").hidden = identifierMode;
+      document.getElementById("birthdateField").hidden = identifierMode;
+    }
+    searchType.addEventListener("change", updateSearchFields);
+    identifierSystem.addEventListener("change", updateSearchFields);
+    updateSearchFields();
+
+    function searchParameters() {
+      const params = new URLSearchParams();
+      if (searchType.value === "identifier") {
+        const system = identifierSystem.value === "custom"
+          ? document.getElementById("identifierSystemCustom").value.trim()
+          : identifierSystem.value;
+        const value = document.getElementById("identifierValue").value.trim();
+        if (!system || !value) {
+          throw new Error("Bitte Identifier-System und -Wert angeben.");
+        }
+        params.set("identifier", `${system}|${value}`);
+        return params;
+      }
+      for (const key of ["family", "given", "birthdate"]) {
+        const value = document.getElementById(key).value.trim();
+        if (value) params.set(key, value);
+      }
+      if (![...params.keys()].length) {
+        throw new Error("Bitte mindestens ein Suchkriterium angeben.");
+      }
+      return params;
+    }
+
     document.getElementById("search").addEventListener("click", async () => {
       resultsElement.innerHTML = "";
       fetchSection.hidden = true;
-      setStatus(searchStatus, "Suche im MPI…");
       try {
-        const params = new URLSearchParams();
-        for (const key of ["family", "given", "birthdate", "identifier"]) {
-          const value = document.getElementById(key).value.trim();
-          if (value) params.set(key, value);
-        }
+        const params = searchParameters();
+        setStatus(searchStatus, "Suche im MPI…");
         const payload = await requestJson(`/mdm/patient/search?${params}`);
         renderResults(payload.results || []);
       } catch (error) {
