@@ -91,6 +91,19 @@
     .tablesec h3 { margin: 0 0 0.4rem; font-size: 1rem; }
     .tablesec .wrap { max-width: 100%; overflow-x: auto; }
     .tablesec td, .tablesec th { max-width: 14rem; overflow-wrap: anywhere; }
+    .progress {
+      height: 0.8rem;
+      background: #eceff4;
+      border-radius: 0.4rem;
+      overflow: hidden;
+      margin-top: 0.5rem;
+    }
+    .progress > div {
+      height: 100%;
+      width: 0;
+      background: #1458d6;
+      transition: width 0.3s ease;
+    }
   </style>
 </head>
 <body>
@@ -160,6 +173,12 @@
     <h2 id="fetch-heading">2. Abruf über die Quellen</h2>
     <p id="fetch-title" class="muted"></p>
     <p id="fetch-status" class="status" role="status"></p>
+    <div id="fetch-progress" hidden>
+      <div class="progress" role="progressbar" aria-labelledby="fetch-progress-label">
+        <div id="fetch-progress-bar"></div>
+      </div>
+      <p id="fetch-progress-label" class="muted"></p>
+    </div>
     <div id="fetch-summary"></div>
     <div id="fetch-overview"></div>
     <div id="fetch-clinical"></div>
@@ -602,10 +621,59 @@
       document.getElementById("fetch-table").innerHTML = "";
       document.getElementById("fetch-json").textContent = "";
       setStatus(fetchStatus, "Rufe Daten aus den Quellen ab…");
+      if (!window.keycloakAuthHeaders().Authorization) {
+        setStatus(fetchStatus, "Bitte zuerst mit Keycloak anmelden.", true);
+        return;
+      }
+
+      // Je Quelle ein Abruf: der Balken zeigt echte Fortschritts-Prozente.
+      const keys = sources.length
+        ? sources
+        : result.sources.filter(s => s.configured).map(s => s.key);
+      const progressWrap = document.getElementById("fetch-progress");
+      const progressBar = document.getElementById("fetch-progress-bar");
+      const progressLabel = document.getElementById("fetch-progress-label");
+      const pending = new Set(keys);
+      let done = 0;
+      const updateProgress = () => {
+        const percent = keys.length ? Math.round((done / keys.length) * 100) : 100;
+        progressBar.style.width = `${percent}%`;
+        progressLabel.textContent = done < keys.length
+          ? `${done} von ${keys.length} Quellen geladen · ${percent} % — ausstehend: ${[...pending].join(", ")}`
+          : `${keys.length} von ${keys.length} Quellen geladen · 100 %`;
+      };
+      progressWrap.hidden = false;
+      updateProgress();
+
       try {
-        const query = sources.length ? `?sources=${encodeURIComponent(sources.join(","))}` : "";
-        const payload = await requestJson(
-          `/mdm/patient/${encodeURIComponent(result.goldenId)}/everything${query}`);
+        const parts = await Promise.all(keys.map(async key => {
+          try {
+            return await requestJson(
+              `/mdm/patient/${encodeURIComponent(result.goldenId)}/everything`
+              + `?sources=${encodeURIComponent(key)}`);
+          } catch (error) {
+            return {
+              sources: [{ key, label: key, status: `Fehler: ${error.message}` }],
+              bundle: { entry: [] },
+            };
+          } finally {
+            done += 1;
+            pending.delete(key);
+            updateProgress();
+          }
+        }));
+
+        const payload = {
+          sources: parts.flatMap(part => part.sources || []),
+          bundle: {
+            resourceType: "Bundle",
+            type: "searchset",
+            entry: parts.flatMap(part => (part.bundle && part.bundle.entry) || []),
+          },
+        };
+        payload.bundle.total = payload.bundle.entry.length;
+        progressWrap.hidden = true;
+
         const summary = payload.sources.map(s =>
           `<span class="chip" data-known="${s.status === "ok"}">${esc(s.label)}: ${esc(s.status)}${s.resourceCount != null ? ` (${s.resourceCount})` : ""}</span>`
         ).join(" ");
@@ -631,6 +699,7 @@
           JSON.stringify(payload.bundle, null, 2);
         setStatus(fetchStatus, `${payload.bundle.total} Ressourcen aggregiert.`);
       } catch (error) {
+        progressWrap.hidden = true;
         setStatus(fetchStatus, error.message, true);
       }
     }
