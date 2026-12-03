@@ -73,8 +73,17 @@ def mdm_sources() -> list[dict]:
             "query_systems": list(EPIC_CEID_SYSTEMS),
             # Epic kennt kein Patient/$everything (404); Patient/$summary
             # liefert das kuratierte IPS-Dokument (Allergien, Impfungen,
-            # Medikation, Probleme) in einem Aufruf.
+            # Medikation, Probleme) in einem Aufruf. Die registrierten
+            # Einzel-APIs ergaenzen, was das IPS nicht enthaelt
+            # (Labs, Befunde, Prozeduren, Ziele, Medikationsangaben).
             "mode": "summary",
+            "queries": [
+                ("Observation", {"category": "laboratory"}),
+                ("DiagnosticReport", {}),
+                ("Procedure", {}),
+                ("Goal", {}),
+                ("MedicationStatement", {}),
+            ],
             # Statisches Token hat Vorrang; sonst Backend-OAuth2 mit
             # JWT-Client-Assertion (epic_oauth_service).
             "token": os.getenv("EPIC_FHIR_TOKEN", ""),
@@ -305,7 +314,8 @@ def _fetch_source_resources(source: dict, patient_id: str) -> list[dict]:
         return resources
 
     if source["mode"] == "summary":
-        # IPS-Dokument (Patient/$summary): Document-Bundle flach uebernehmen.
+        # IPS-Dokument (Patient/$summary): Document-Bundle flach uebernehmen,
+        # danach optionale Einzelabfragen (dedupliziert per Resource-ID).
         response = requests.get(
             f"{base}/Patient/{patient_id}/$summary",
             headers=_headers(source),
@@ -315,6 +325,25 @@ def _fetch_source_resources(source: dict, patient_id: str) -> list[dict]:
         for entry in response.json().get("entry") or []:
             resource = entry.get("resource") if isinstance(entry, dict) else None
             if isinstance(resource, dict) and resource.get("resourceType") != "OperationOutcome":
+                resources.append(resource)
+        seen = {(r.get("resourceType"), r.get("id")) for r in resources}
+        for resource_type, extra_params in source.get("queries") or []:
+            response = requests.get(
+                f"{base}/{resource_type}",
+                params={"patient": patient_id, "_count": 200, **extra_params},
+                headers=_headers(source),
+                timeout=30,
+            )
+            if response.status_code != 200:
+                continue
+            for entry in response.json().get("entry") or []:
+                resource = entry.get("resource") if isinstance(entry, dict) else None
+                if not isinstance(resource, dict) or resource.get("resourceType") != resource_type:
+                    continue
+                key = (resource.get("resourceType"), resource.get("id"))
+                if key in seen:
+                    continue
+                seen.add(key)
                 resources.append(resource)
         return resources
 

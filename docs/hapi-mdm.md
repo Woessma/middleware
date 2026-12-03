@@ -46,7 +46,10 @@ Live verifiziert gegen die Epic-Sandbox: Token-Bezug und
 Patient-Suche funktionieren. Epic kennt kein `Patient/$everything`
 (404); die Quelle nutzt deshalb **`Patient/$summary`** (IPS-Dokument:
 Patient, Allergien, Impfungen, Medikation inkl. Medication-Ressourcen,
-Probleme, Composition) — ein Aufruf statt vieler Einzelabfragen.
+Probleme, Composition) und ergänzt die registrierten Einzel-APIs, die
+das IPS nicht abdeckt (Observation `category=laboratory`,
+DiagnosticReport, Procedure, Goal, MedicationStatement), dedupliziert
+per Resource-ID.
 End-to-End-Test mit Sandbox-Patient **Theodore Mychart**
 (CEID `FHRLKWL8GC2VVFS`, System `….13.0.1.7.3.688884.100`,
 Geburtsdatum 1948-07-07): Demografie per `feed_mdm_demographics` in
