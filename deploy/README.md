@@ -4,10 +4,13 @@
 > 2026-12-03):** Beim Aufsetzen der neuen Umgebung zusätzlich beachten —
 > massgeblich ist immer der aktuelle Stand dieses Repos, nicht das Zip:
 >
-> 1. **MDM-Regeln `ch-golden-v3`** ([hapi-mpi/mdm-rules.json](hapi-mpi/mdm-rules.json)):
->    deterministische MATCH-Identifier für Epic-CEID (Site .521 und
->    Sandbox .0) und VACD-EHR-ID (`urn:che:epr:ch-vacd:ehr-id`). Das
->    zuletzt versandte Ansible-Zip enthält v3; ältere Stände verwerfen.
+> 1. **MDM-Regeln `ch-golden-v5`** ([hapi-mpi/mdm-rules.json](hapi-mpi/mdm-rules.json)):
+>    deterministische Identifier (AHV, Epic-CEID beide Sites, LUKS-ID,
+>    VACD-EHR-ID) matchen nur noch mit Demografie-Bestätigung (Nachname +
+>    Vorname ähnlich, Geburtsdatum exakt) automatisch; allein ergeben sie
+>    `POSSIBLE_MATCH` zur Klärung. AHV ist kein `eidSystems`-Eintrag mehr
+>    (HAPIs EID-Matching umgeht die matchResultMap). Das versandte
+>    Ansible-Zip enthält noch v3 — **mdm-rules.json aus dem Repo nehmen**.
 > 2. **BridgeLink `FHIR-MPI Proxy` Rev. 2**
 >    ([../bridgelink/FHIR-MPI Proxy.xml](../bridgelink/FHIR-MPI%20Proxy.xml)):
 >    Lese-/Match-Proxy auf den MPI (Port 9081, nur GET + `POST $mdm-match`,
@@ -56,7 +59,7 @@ Ansible-Aufsetzanleitungen: [ansible-datenbanken.md](ansible-datenbanken.md)
    Minuten), dann zwingend
    [seed/seed-iso21090.sh](seed/seed-iso21090.sh) ausführen.
 3. **MPI-VM** — [hapi-mpi/](hapi-mpi/): `application.yaml` und
-   [mdm-rules.json](hapi-mpi/mdm-rules.json) (`ch-golden-v1`) nach
+   [mdm-rules.json](hapi-mpi/mdm-rules.json) (aktuelle Regelversion) nach
    `/etc/omnilink/hapi-mpi/`, Quadlet installieren. Firewall: nur aus dem
    Applikations-Netz erreichbar, kein Proxy-/Gateway-Routing.
 4. **Integration-Engine-VM** — BridgeLink/OIE installieren und den

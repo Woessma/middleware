@@ -1,6 +1,6 @@
 # MDM/MPI per Bruno abfragen
 
-Stand: 2026-12-03 · Regelversion `ch-golden-v3`
+Stand: 2026-12-03 · Regelversion `ch-golden-v5`
 
 Der MPI ist der separate HAPI-Server `hapi-mpi`. Im LAB ist er direkt aus
 dem LAN erreichbar (kein Auth — deshalb nur intern!); in der Zielumgebung
@@ -92,9 +92,11 @@ die Namensräume sind getrennt. Unbekannte IDs liefern 404.
 ```
 
 Antwort: `Bundle` mit Kandidaten; `entry.search.score` und die
-`match-grade`-Extension (`certain`/`probable`/`possible`). Sichere
-`MATCH`-Identifier in v3: AHVN13, Epic-CEID (Site .521 und Sandbox .0),
-LUKS-ID, VACD-EHR-ID (`urn:che:epr:ch-vacd:ehr-id`).
+`match-grade`-Extension (`certain`/`probable`/`possible`). Seit v5 wird
+ein Identifier (AHVN13, Epic-CEID, LUKS-ID, VACD-EHR-ID) nur zusammen
+mit bestätigender Demografie (Nachname + Vorname ähnlich, Geburtsdatum
+exakt) `certain`; **identifier-only-Proben liefern `possible`** — für
+eine sichere Antwort also immer Name und Geburtsdatum mitgeben.
 
 Hinweis AHVN13: direkt am MPI matcht nur das normalisierte 13-stellige
 Format ohne Punkte (`7561234567897`). Die Middleware normalisiert bei

@@ -1,5 +1,5 @@
 {
-  "version": "ch-golden-v3",
+  "version": "ch-golden-v5",
   "mdmTypes": [
     "Patient",
     "Practitioner",
@@ -214,12 +214,18 @@
     }
   ],
   "matchResultMap": {
-    "patient-ahvn13": "MATCH",
-    "patient-epic-id": "MATCH",
-    "patient-epic-ceid": "MATCH",
-    "patient-epic-ceid-sandbox": "MATCH",
-    "patient-vacd-ehr-id": "MATCH",
-    "patient-luks-id": "MATCH",
+    "patient-ahvn13,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-ahvn13": "POSSIBLE_MATCH",
+    "patient-epic-id,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-epic-id": "POSSIBLE_MATCH",
+    "patient-epic-ceid,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-epic-ceid": "POSSIBLE_MATCH",
+    "patient-epic-ceid-sandbox,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-epic-ceid-sandbox": "POSSIBLE_MATCH",
+    "patient-vacd-ehr-id,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-vacd-ehr-id": "POSSIBLE_MATCH",
+    "patient-luks-id,patient-firstname-similar,patient-lastname-similar,patient-birthdate": "MATCH",
+    "patient-luks-id": "POSSIBLE_MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-phone": "MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate,patient-postalcode": "POSSIBLE_MATCH",
     "patient-firstname-similar,patient-lastname-similar,patient-birthdate": "POSSIBLE_MATCH",
@@ -231,7 +237,6 @@
     "organization-name": "POSSIBLE_MATCH"
   },
   "eidSystems": {
-    "Patient": "urn:oid:2.16.756.5.32",
     "Practitioner": "urn:oid:2.51.1.3",
     "Organization": "urn:oid:2.51.1.3"
   }

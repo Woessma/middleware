@@ -151,6 +151,27 @@ class FhirMdmServiceTests(unittest.TestCase):
         with self.assertRaises(FhirMdmMatchConflictError):
             find_mdm_match({"resourceType": "Practitioner"})
 
+    @patch("services.fhir_mdm_service.find_mdm_matches")
+    def test_possible_golden_cohit_of_the_certain_match_is_tolerated(self, matches):
+        """Seit ch-golden-v5: Golden ohne Identifier erscheint als possible."""
+        golden = golden_patient("golden-1")
+        matches.return_value = [
+            {"resource": golden, "grade": "certain"},
+            {"resource": {**golden_patient("golden-1")}, "grade": "possible"},
+        ]
+        self.assertEqual(find_mdm_match({"resourceType": "Patient"}), golden)
+
+    @patch("services.fhir_mdm_service.find_linked_golden_id")
+    @patch("services.fhir_mdm_service.find_mdm_matches")
+    def test_possible_match_on_other_golden_still_conflicts(self, matches, linked):
+        matches.return_value = [
+            {"resource": golden_patient("golden-1"), "grade": "certain"},
+            {"resource": {"resourceType": "Patient", "id": "source-9"}, "grade": "possible"},
+        ]
+        linked.return_value = "golden-2"
+        with self.assertRaises(FhirMdmMatchConflictError):
+            find_mdm_match({"resourceType": "Patient"})
+
     @patch("services.fhir_mdm_service.requests.post")
     def test_invalid_match_response_fails_closed(self, post):
         response = Mock()

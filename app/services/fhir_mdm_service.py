@@ -437,39 +437,55 @@ def find_confirmed_patient_source_ids(golden_id: str) -> list[str]:
 def find_mdm_match(resource: dict, fhir_base: str | None = None):
     fhir_base = fhir_base or MDM_BASE
     matches = find_mdm_matches(resource, fhir_base=fhir_base)
-    if any(match["grade"] != "certain" for match in matches):
-        raise FhirMdmMatchConflictError(
-            f"{resource['resourceType']} has a possible MDM match; import requires review."
-        )
-
-    matches_by_id = {
-        match["resource"]["id"]: match["resource"]
-        for match in matches
-    }
-    if not matches_by_id:
+    if not matches:
         return None
 
     resource_type = resource["resourceType"]
-    golden_ids = set()
-    for candidate_id, candidate in matches_by_id.items():
+    certain_matches = [match for match in matches if match["grade"] == "certain"]
+    possible_matches = [match for match in matches if match["grade"] != "certain"]
+    # Ohne sicheren Treffer bleibt jeder moegliche Treffer ein Klaerungsfall.
+    if not certain_matches:
+        raise FhirMdmMatchConflictError(
+            f"{resource_type} has a possible MDM match; import requires review."
+        )
+
+    def golden_id_of(candidate: dict) -> str | None:
         if any(
             tag.get("system") == MDM_RECORD_STATUS_SYSTEM and tag.get("code") == "GOLDEN_RECORD"
             for tag in candidate.get("meta", {}).get("tag", [])
         ):
-            golden_ids.add(candidate_id)
-        else:
-            linked_id = find_linked_golden_id(resource_type, candidate_id, fhir_base)
-            if linked_id is None:
-                raise FhirMdmMatchConflictError(
-                    f"{resource_type} does not have a unique confirmed link to a Golden Record."
-                )
-            golden_ids.add(linked_id)
+            return candidate["id"]
+        return find_linked_golden_id(resource_type, candidate["id"], fhir_base)
+
+    golden_ids = set()
+    for match in certain_matches:
+        linked_id = golden_id_of(match["resource"])
+        if linked_id is None:
+            raise FhirMdmMatchConflictError(
+                f"{resource_type} does not have a unique confirmed link to a Golden Record."
+            )
+        golden_ids.add(linked_id)
 
     if len(golden_ids) > 1:
         raise FhirMdmMatchConflictError(
             f"{resource_type} has certain MDM matches to multiple Golden Records."
         )
     golden_id = next(iter(golden_ids))
+
+    # Seit ch-golden-v5 traegt der Golden Record keine Business-Identifier
+    # mehr und erscheint daher als possible-Beitreffer. Moegliche Treffer
+    # sind nur dann ein Klaerungsfall, wenn sie auf einen ANDEREN Golden
+    # Record zeigen als die sicheren Treffer.
+    for match in possible_matches:
+        if golden_id_of(match["resource"]) != golden_id:
+            raise FhirMdmMatchConflictError(
+                f"{resource_type} has a possible MDM match; import requires review."
+            )
+
+    matches_by_id = {
+        match["resource"]["id"]: match["resource"]
+        for match in matches
+    }
     if golden_id in matches_by_id:
         return matches_by_id[golden_id]
 

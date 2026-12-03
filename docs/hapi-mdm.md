@@ -1,8 +1,38 @@
 # HAPI FHIR: Master Data Management (MDM)
 
-Stand: 2026-12-03 · Regelversion `ch-golden-v3`
+Stand: 2026-12-03 · Regelversion `ch-golden-v5`
 
 ## Aktueller Deploy-Status
+
+### Demografie-Bestätigung für Identifier-Matches (ch-golden-v5) 2026-12-03
+
+Festgelegt: Ein Patient-Identifier allein führt nicht mehr zum
+Auto-MATCH — er braucht die Bestätigung durch **Nachname ähnlich +
+Vorname ähnlich + Geburtsdatum exakt**. Gilt für alle deterministischen
+Patient-Identifier (AHVN13, Epic-CEID beide Sites, LUKS-ID,
+VACD-EHR-ID):
+
+- Identifier **mit** Demografie-Bestätigung → `MATCH` (auto)
+- Identifier **ohne** Bestätigung (fehlend oder widersprechend) →
+  `POSSIBLE_MATCH` → Klärung über `/mdm-review.html`
+
+**Wichtige Erkenntnis dabei:** Die Regeln führten die AHV bisher als
+`eidSystems`-Enterprise-ID. HAPIs EID-Mechanismus matcht **absolut**
+(Score 1.0, `certain`) und **umgeht die matchResultMap** — eine erste
+Variante v4 (nur Map-Änderung) blieb deshalb wirkungslos. In v5 ist der
+Patient-EID-Eintrag entfernt; GLN bleibt EID für
+Practitioner/Organization (registerbasiert). Ohne Patient-EID trägt der
+Golden Record keine Business-Identifier mehr und erscheint bei Matches
+als `possible`-Beitreffer; `find_mdm_match` in der Middleware toleriert
+possible-Treffer jetzt, sofern sie auf **denselben** Golden Record
+auflösen wie die certain-Treffer (sonst weiterhin HTTP 409).
+
+Live verifiziert: AHV+korrekte Demografie → `certain` und Import löst
+auf den klinischen Patient auf; gleiche AHV mit anderem
+Namen/Geburtsdatum → `POSSIBLE_MATCH` in der Review-Liste (kein
+Falsch-Merge); CEID verhält sich identisch; identifier-only-Proben
+liefern jetzt `possible` statt `certain`. MPI-Bestand per
+Clear+Backfill unter v5 neu aufgebaut.
 
 ### Grundsatz AHVN13 ohne Punkte in allen Schreibpfaden 2026-12-03
 
