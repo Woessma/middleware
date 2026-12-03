@@ -34,6 +34,9 @@ services:
       - MDM_REVIEW_KEYCLOAK_AUDIENCE=${MDM_REVIEW_KEYCLOAK_AUDIENCE:-}
       - MDM_REVIEW_KEYCLOAK_ALLOWED_CLIENTS=${MDM_REVIEW_KEYCLOAK_ALLOWED_CLIENTS-app-omnilink-cardtest}
       - MDM_REVIEW_KEYCLOAK_REQUIRED_ROLE=${MDM_REVIEW_KEYCLOAK_REQUIRED_ROLE:-}
+      - MDM_SOURCE_VACD_BASE=${MDM_SOURCE_VACD_BASE:-}
+      - EPIC_FHIR_BASE_URL=${EPIC_FHIR_BASE_URL:-}
+      - EPIC_FHIR_TOKEN=${EPIC_FHIR_TOKEN:-}
     volumes:
       - vacd-import-state:/var/lib/omnilink/vacd
       - refdata-data:/var/lib/omnilink/refdata

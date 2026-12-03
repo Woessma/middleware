@@ -1,0 +1,149 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from main import app
+from services.fhir_mdm_service import MDM_RECORD_STATUS_SYSTEM
+from services.mdm_federation_service import (
+    MDM_SOURCE_TAG_SYSTEM,
+    federated_patient_everything,
+    federated_patient_search,
+)
+from services.pmlc_auth_service import PmlcAuthError
+
+
+def golden(golden_id, **fields):
+    return {
+        "resourceType": "Patient",
+        "id": golden_id,
+        "meta": {"tag": [{"system": MDM_RECORD_STATUS_SYSTEM, "code": "GOLDEN_RECORD"}]},
+        **fields,
+    }
+
+
+class FederatedSearchTests(unittest.TestCase):
+    @patch("services.mdm_federation_service.find_linked_golden_id", return_value="g1")
+    @patch("services.mdm_federation_service.find_mdm_matches")
+    def test_search_groups_by_golden_and_reports_known_sources(self, matches, linked):
+        source = {
+            "resourceType": "Patient", "id": "s1",
+            "identifier": [
+                {"system": "urn:oid:2.16.756.5.32", "value": "7560528012402"},
+                {"system": "urn:che:epr:ch-vacd:ehr-id", "value": "urn:uuid:x"},
+            ],
+            "name": [{"family": "Joos", "given": ["Max"]}],
+            "birthDate": "1975-11-15",
+        }
+        matches.return_value = [
+            {"resource": source, "grade": "certain"},
+            {"resource": golden("g1"), "grade": "possible"},
+        ]
+
+        results = federated_patient_search({"family": "Joos"})
+
+        self.assertEqual(len(results), 1)
+        result = results[0]
+        self.assertEqual(result["goldenId"], "g1")
+        self.assertEqual(result["grade"], "certain")
+        self.assertEqual(result["name"], "Max Joos")
+        by_key = {s["key"]: s for s in result["sources"]}
+        self.assertTrue(by_key["intern"]["known"])
+        self.assertTrue(by_key["vacd"]["known"])
+        self.assertFalse(by_key["epic"]["known"])  # nicht konfiguriert
+
+    def test_search_requires_criteria(self):
+        with self.assertRaises(ValueError):
+            federated_patient_search({})
+
+
+class FederatedEverythingTests(unittest.TestCase):
+    @patch("services.mdm_federation_service._fetch_source_resources")
+    @patch("services.mdm_federation_service._find_source_patient")
+    @patch("services.mdm_federation_service.find_confirmed_patient_source_ids")
+    @patch("services.mdm_federation_service.requests.get")
+    def test_everything_aggregates_and_tags_sources(self, get, source_ids, find_pat, fetch):
+        source_record = {
+            "resourceType": "Patient", "id": "s1",
+            "identifier": [{"system": "urn:oid:2.16.756.5.32", "value": "7560528012402"}],
+            "name": [{"family": "Joos"}], "birthDate": "1975-11-15",
+        }
+        get.side_effect = [
+            Mock(**{"json.return_value": golden("g1")}),
+            Mock(**{"json.return_value": source_record}),
+        ]
+        source_ids.return_value = ["s1"]
+        find_pat.side_effect = lambda source, identifiers, names=None: (
+            "pat-1" if source["key"] == "intern" else None
+        )
+        fetch.return_value = [
+            {"resourceType": "Patient", "id": "pat-1"},
+            {"resourceType": "Observation", "id": "o1"},
+        ]
+
+        result = federated_patient_everything("g1")
+
+        self.assertEqual(result["bundle"]["total"], 2)
+        tags = {
+            tag["code"]
+            for entry in result["bundle"]["entry"]
+            for tag in entry["resource"]["meta"]["tag"]
+            if tag["system"] == MDM_SOURCE_TAG_SYSTEM
+        }
+        self.assertEqual(tags, {"intern"})
+        statuses = {s["key"]: s["status"] for s in result["sources"]}
+        self.assertEqual(statuses["intern"], "ok")
+        self.assertEqual(statuses["vacd"], "nicht bekannt")
+        self.assertEqual(statuses["epic"], "nicht konfiguriert")
+
+    @patch("services.mdm_federation_service._find_source_patient",
+           side_effect=RuntimeError("down"))
+    @patch("services.mdm_federation_service.find_confirmed_patient_source_ids",
+           return_value=[])
+    @patch("services.mdm_federation_service.requests.get")
+    def test_everything_tolerates_failing_source(self, get, source_ids, find_pat):
+        get.return_value.json.return_value = golden(
+            "g1", identifier=[{"system": "urn:oid:2.16.756.5.32", "value": "7560528012402"}],
+        )
+
+        result = federated_patient_everything("g1", source_keys=["intern"])
+
+        self.assertEqual(result["bundle"]["total"], 0)
+        self.assertTrue(result["sources"][0]["status"].startswith("Fehler:"))
+
+    @patch("services.mdm_federation_service.requests.get")
+    def test_everything_rejects_non_golden(self, get):
+        get.return_value.json.return_value = {"resourceType": "Patient", "id": "s1"}
+        with self.assertRaises(ValueError):
+            federated_patient_everything("s1")
+
+
+class FederationEndpointTests(unittest.TestCase):
+    def test_endpoints_require_auth(self):
+        with (
+            patch("main.authorize_mdm_review", side_effect=PmlcAuthError(401, "denied")),
+            patch("main.federated_patient_search") as search,
+            patch("main.federated_patient_everything") as everything,
+        ):
+            client = TestClient(app)
+            self.assertEqual(client.get("/mdm/patient/search?family=X").status_code, 401)
+            self.assertEqual(client.get("/mdm/patient/g1/everything").status_code, 401)
+        search.assert_not_called()
+        everything.assert_not_called()
+
+    def test_search_endpoint_passes_criteria(self):
+        with (
+            patch("main.authorize_mdm_review", return_value={"sub": "reader"}),
+            patch("main.federated_patient_search", return_value=[]) as search,
+        ):
+            response = TestClient(app).get(
+                "/mdm/patient/search",
+                params={"family": "Joos", "birthdate": "1975-11-15"},
+                headers={"Authorization": "Bearer synthetic"},
+            )
+        self.assertEqual(response.status_code, 200)
+        search.assert_called_once_with({"family": "Joos", "birthdate": "1975-11-15"})
+
+
+if __name__ == "__main__":
+    unittest.main()

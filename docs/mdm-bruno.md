@@ -134,6 +134,18 @@ BridgeLink-MPI-Proxy ist diese Operation gesperrt; direkt geht sie nur
 `matchResult`: `MATCH` bestätigt, `NO_MATCH` trennt. Der Link wird zu
 `linkSource: MANUAL`.
 
+## 7) Föderiertes Lesen (Suche via MDM, Daten aus den Quellen)
+
+Beide Endpunkte laufen über die Middleware (Keycloak-Bearer wie oben):
+
+- Suche: `GET {{middleware}}/mdm/patient/search?family=Muster&given=Max&birthdate=1980-01-01`
+  → Treffer je Golden Record inkl. Liste der Quellen (`intern`, `vacd`,
+  `epic`), die die Person kennen. Vorname + Nachname + Geburtsdatum
+  mitgeben.
+- Abruf: `GET {{middleware}}/mdm/patient/{goldenId}/everything?sources=intern,vacd`
+  → aggregiertes Bundle; jede Ressource trägt
+  `meta.tag` mit System `…/NamingSystem/mdm-source` und der Quelle.
+
 ## cURL-Alternative
 
 ```bash

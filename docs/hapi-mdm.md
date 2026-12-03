@@ -4,6 +4,37 @@ Stand: 2026-12-03 · Regelversion `ch-golden-v5`
 
 ## Aktueller Deploy-Status
 
+### Föderiertes Lesen über den MPI 2026-12-03
+
+Neu (`services/mdm_federation_service.py`): Die Suche klärt Identität
+ausschliesslich über den MPI, klinische Daten kommen danach direkt aus
+den registrierten Quellsystemen — Abfrageschlüssel sind die im MPI
+gesammelten Business-Identifier, keine fremden Resource-IDs.
+
+- `GET /mdm/patient/search?family=&given=&birthdate=&identifier=` —
+  MPI-Match, gruppiert nach Golden Record, mit Übersicht, welche
+  Quellen die Person kennen. Für brauchbare Treffer Vorname, Nachname
+  und Geburtsdatum mitgeben (reine Nachname+Geburtsdatum-Kombination
+  ist bewusst kein Match-Vektor).
+- `GET /mdm/patient/{goldenId}/everything?sources=intern,vacd` —
+  zieht die Daten je Quelle, taggt jede Ressource mit
+  `meta.tag` (`…/mdm-source|<quelle>`) und aggregiert zu einem
+  Searchset; Quellen sind partial-tolerant (Fehler einer Quelle bricht
+  nichts ab). Beide Endpunkte Keycloak-geschützt (wie MDM-Review).
+
+Quellen-Registry: `intern` (FHIR_BASE, `$everything`), `vacd`
+(`VACD_SEND_BASE_URL` bzw. `MDM_SOURCE_VACD_BASE`; der offene
+`/api/fhir`-Alias kann für Patient nur die name-Suche, Kandidaten
+werden deshalb über die **Identifier-Schnittmenge mit dem MPI-Pool
+verifiziert**; Abruf von Immunization/AllergyIntolerance/Condition),
+`epic` (vorbereitet, aktiv sobald `EPIC_FHIR_BASE_URL`/`EPIC_FHIR_TOKEN`
+gesetzt sind).
+
+Live verifiziert mit JOOS-ENGMAN (real in beiden Quellen): Suche fand
+den Golden mit Quellenübersicht; der Abruf aggregierte **55 Ressourcen
+intern + 4 aus VACD** (darunter 3 Impfungen, die intern nicht
+existieren), jede mit Quell-Tag.
+
 ### Umlaut-Aliasse für das Namens-Matching 2026-12-03
 
 Empirischer Befund: HAPI strippt Diakritika selbst (Révész ≈ Revesz,

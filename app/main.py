@@ -152,6 +152,10 @@ from services.mdm_review_service import (
     list_possible_matches,
     update_possible_match,
 )
+from services.mdm_federation_service import (
+    federated_patient_everything,
+    federated_patient_search,
+)
 from services.refdata_service import RefdataRefreshError, refresh_partner_files
 from services.emediplan_mapping_service import (
     EmediplanMappingRefreshError,
@@ -709,6 +713,48 @@ async def mdm_review_backfill(request: Request):
         ) from exc
     logger.info("MDM backfill by actor=%s: %s", claims.get("sub"), summary)
     return JSONResponse(summary, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/mdm/patient/search")
+async def mdm_patient_search(request: Request):
+    await _authorize_mdm_review_request(request)
+    criteria = {
+        key: request.query_params.get(key, "").strip()
+        for key in ("family", "given", "birthdate", "identifier")
+    }
+    try:
+        results = await run_in_threadpool(
+            federated_patient_search, {k: v for k, v in criteria.items() if v}
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (FhirMdmLookupError, requests.RequestException) as exc:
+        logger.warning("MDM federated search unavailable: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="MPI-Suche konnte nicht abgeschlossen werden."
+        ) from exc
+    return JSONResponse({"results": results}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/mdm/patient/{golden_id}/everything")
+async def mdm_patient_everything(golden_id: str, request: Request):
+    await _authorize_mdm_review_request(request)
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", golden_id):
+        raise HTTPException(status_code=400, detail="Ungültige goldenId")
+    sources_param = request.query_params.get("sources", "").strip()
+    source_keys = [s.strip() for s in sources_param.split(",") if s.strip()] or None
+    try:
+        result = await run_in_threadpool(
+            federated_patient_everything, golden_id, source_keys
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (FhirMdmLookupError, requests.RequestException) as exc:
+        logger.warning("MDM federated read unavailable: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="Föderierter Abruf konnte nicht abgeschlossen werden."
+        ) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/admin/api/overview")
