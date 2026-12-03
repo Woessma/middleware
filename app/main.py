@@ -641,6 +641,11 @@ def mdm_review_page():
     return FileResponse(_app_file("mdm-review.html"), media_type="text/html")
 
 
+@app.get("/mdm-patient-search.html", response_class=FileResponse, include_in_schema=False)
+def mdm_patient_search_page():
+    return FileResponse(_app_file("mdm-patient-search.html"), media_type="text/html")
+
+
 async def _authorize_mdm_review_request(request: Request) -> dict:
     try:
         return await run_in_threadpool(

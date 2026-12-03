@@ -144,6 +144,13 @@ class FederationEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         search.assert_called_once_with({"family": "Joos", "birthdate": "1975-11-15"})
 
+    def test_search_page_is_served_with_keycloak_auth(self):
+        response = TestClient(app).get("/mdm-patient-search.html")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn("keycloak-auth.js", response.text)
+        self.assertIn("/mdm/patient/search", response.text)
+
 
 if __name__ == "__main__":
     unittest.main()

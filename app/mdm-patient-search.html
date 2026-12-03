@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="cache-control" content="no-store">
+  <title>MPI: Föderierte Patientensuche</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172033;
+      background: #f3f5f8;
+    }
+    body { max-width: 1100px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    h1, h2 { line-height: 1.2; }
+    .card {
+      background: white;
+      border: 1px solid #d6dce5;
+      border-radius: 0.6rem;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+    label { display: grid; gap: 0.35rem; font-weight: 600; }
+    input, select, button { font: inherit; }
+    input[type="text"], input[type="date"] {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #aeb8c7;
+      border-radius: 0.35rem;
+      padding: 0.55rem;
+    }
+    button {
+      border: 0;
+      border-radius: 0.35rem;
+      padding: 0.6rem 1rem;
+      background: #1458d6;
+      color: white;
+      cursor: pointer;
+    }
+    button.secondary { background: #5b6b82; }
+    button:disabled { background: #aeb8c7; cursor: not-allowed; }
+    .row { display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: end; }
+    .row > * { flex: 1 1 180px; }
+    .row > .actions { flex: 0 0 auto; }
+    .status { min-height: 1.2em; font-weight: 600; }
+    .status[data-error="true"] { color: #b3261e; }
+    .muted { color: #5b6b82; }
+    .chips { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    .chip {
+      border-radius: 1rem;
+      padding: 0.15rem 0.7rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      background: #eceff4;
+      color: #5b6b82;
+    }
+    .chip[data-known="true"] { background: #e6f4ea; color: #1b5e20; }
+    .chip[data-grade="certain"] { background: #e6f4ea; color: #1b5e20; }
+    .chip[data-grade="possible"] { background: #fff4e0; color: #7a4a00; }
+    .idlist { font-size: 0.85rem; color: #5b6b82; overflow-wrap: anywhere; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+    th, td { border: 1px solid #d6dce5; padding: 0.4rem 0.6rem; text-align: left; }
+    th { background: #e8eefc; }
+    details { margin-top: 0.8rem; }
+    pre {
+      background: #f3f5f8;
+      border-radius: 0.35rem;
+      padding: 0.7rem;
+      overflow: auto;
+      max-height: 420px;
+      font-size: 0.8rem;
+    }
+    .srcpick { display: flex; gap: 1rem; flex-wrap: wrap; font-weight: 400; }
+  </style>
+</head>
+<body>
+  <h1>Föderierte Patientensuche über den MPI</h1>
+  <p class="muted">
+    Die Suche klärt die Identität im MPI; der Abruf holt die klinischen
+    Daten anschliessend direkt aus den Quellsystemen (intern, VACD, Epic).
+    Jede Ressource trägt ein Herkunfts-Tag. Für brauchbare Treffer
+    Vorname, Nachname und Geburtsdatum angeben.
+  </p>
+
+  <section class="card" aria-labelledby="auth-heading">
+    <h2 id="auth-heading">Anmeldung</h2>
+    <div class="row">
+      <label for="keycloakClientId">Keycloak Client-ID
+        <input id="keycloakClientId" type="text" autocomplete="off" value="app-omnilink-cardtest">
+      </label>
+      <div class="actions">
+        <button id="keycloakLoginBtn" type="button">Anmelden</button>
+        <button id="keycloakLogoutBtn" class="secondary" type="button">Abmelden</button>
+      </div>
+    </div>
+    <p id="keycloakStatus" class="status" role="status">Kein Keycloak-Token aktiv.</p>
+  </section>
+
+  <section class="card" aria-labelledby="search-heading">
+    <h2 id="search-heading">1. Suche (MPI)</h2>
+    <div class="row">
+      <label for="family">Nachname
+        <input id="family" type="text" autocomplete="off">
+      </label>
+      <label for="given">Vorname
+        <input id="given" type="text" autocomplete="off">
+      </label>
+      <label for="birthdate">Geburtsdatum
+        <input id="birthdate" type="date">
+      </label>
+      <label for="identifier">Identifier (System|Wert, optional)
+        <input id="identifier" type="text" autocomplete="off"
+               placeholder="urn:oid:2.16.756.5.32|7561234567897">
+      </label>
+      <div class="actions">
+        <button id="search" type="button">Suchen</button>
+      </div>
+    </div>
+    <p id="search-status" class="status" role="status"></p>
+    <div id="results"></div>
+  </section>
+
+  <section class="card" aria-labelledby="fetch-heading" id="fetch-section" hidden>
+    <h2 id="fetch-heading">2. Abruf über die Quellen</h2>
+    <p id="fetch-title" class="muted"></p>
+    <p id="fetch-status" class="status" role="status"></p>
+    <div id="fetch-summary"></div>
+    <div id="fetch-table"></div>
+    <details>
+      <summary>Aggregiertes Bundle (JSON)</summary>
+      <pre id="fetch-json"></pre>
+    </details>
+  </section>
+
+  <script src="/keycloak-auth.js"></script>
+  <script>
+    const resultsElement = document.getElementById("results");
+    const searchStatus = document.getElementById("search-status");
+    const fetchSection = document.getElementById("fetch-section");
+    const fetchStatus = document.getElementById("fetch-status");
+
+    function setStatus(element, message, error = false) {
+      element.textContent = message;
+      element.dataset.error = error ? "true" : "false";
+    }
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"]/g, c =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+
+    async function requestJson(url) {
+      const headers = window.keycloakAuthHeaders();
+      if (!headers.Authorization) throw new Error("Bitte zuerst mit Keycloak anmelden.");
+      const response = await fetch(url, { headers });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
+      return payload;
+    }
+
+    function renderResults(results) {
+      resultsElement.innerHTML = "";
+      if (!results.length) {
+        setStatus(searchStatus, "Keine Treffer im MPI.");
+        return;
+      }
+      setStatus(searchStatus, `${results.length} Identität(en) gefunden.`);
+      results.forEach(result => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const sources = result.sources.map(s =>
+          `<span class="chip" data-known="${s.known}">${esc(s.label)}${s.known ? " ✓" : s.configured ? " –" : " (nicht konfiguriert)"}</span>`
+        ).join("");
+        const picks = result.sources
+          .filter(s => s.configured)
+          .map(s => `<label class="srcpick"><span><input type="checkbox" value="${esc(s.key)}" ${s.known ? "checked" : ""}> ${esc(s.label)}</span></label>`)
+          .join("");
+        const ids = result.identifiers
+          .map(i => `${esc(i.system)} | ${esc(i.value)}`).join("<br>");
+        card.innerHTML = `
+          <div class="row">
+            <div>
+              <strong>${esc(result.name) || "(ohne Namen)"}</strong>
+              <span class="chip" data-grade="${esc(result.grade)}">${esc(result.grade)}</span><br>
+              <span class="muted">Geburtsdatum: ${esc(result.birthDate) || "?"} · Golden: ${esc(result.goldenId)}</span>
+              <div class="idlist">${ids}</div>
+            </div>
+          </div>
+          <p class="chips">${sources}</p>
+          <div class="row">
+            <div class="srcpick">${picks}</div>
+            <div class="actions"><button type="button">Daten aus Quellen abrufen</button></div>
+          </div>`;
+        card.querySelector("button").addEventListener("click", () => {
+          const selected = [...card.querySelectorAll("input[type=checkbox]:checked")]
+            .map(box => box.value);
+          fetchEverything(result, selected);
+        });
+        resultsElement.appendChild(card);
+      });
+    }
+
+    document.getElementById("search").addEventListener("click", async () => {
+      resultsElement.innerHTML = "";
+      fetchSection.hidden = true;
+      setStatus(searchStatus, "Suche im MPI…");
+      try {
+        const params = new URLSearchParams();
+        for (const key of ["family", "given", "birthdate", "identifier"]) {
+          const value = document.getElementById(key).value.trim();
+          if (value) params.set(key, value);
+        }
+        const payload = await requestJson(`/mdm/patient/search?${params}`);
+        renderResults(payload.results || []);
+      } catch (error) {
+        setStatus(searchStatus, error.message, true);
+      }
+    });
+
+    async function fetchEverything(result, sources) {
+      fetchSection.hidden = false;
+      document.getElementById("fetch-title").textContent =
+        `${result.name} (Golden ${result.goldenId}) · Quellen: ${sources.join(", ") || "alle"}`;
+      document.getElementById("fetch-summary").innerHTML = "";
+      document.getElementById("fetch-table").innerHTML = "";
+      document.getElementById("fetch-json").textContent = "";
+      setStatus(fetchStatus, "Rufe Daten aus den Quellen ab…");
+      try {
+        const query = sources.length ? `?sources=${encodeURIComponent(sources.join(","))}` : "";
+        const payload = await requestJson(
+          `/mdm/patient/${encodeURIComponent(result.goldenId)}/everything${query}`);
+        const summary = payload.sources.map(s =>
+          `<span class="chip" data-known="${s.status === "ok"}">${esc(s.label)}: ${esc(s.status)}${s.resourceCount != null ? ` (${s.resourceCount})` : ""}</span>`
+        ).join(" ");
+        document.getElementById("fetch-summary").innerHTML = `<p class="chips">${summary}</p>`;
+
+        const counts = new Map();
+        for (const entry of payload.bundle.entry || []) {
+          const resource = entry.resource || {};
+          const tag = (resource.meta?.tag || []).find(t => t.system?.includes("mdm-source"));
+          const key = `${resource.resourceType}|${tag?.code || "?"}`;
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        const rows = [...counts.entries()].sort()
+          .map(([key, n]) => {
+            const [type, source] = key.split("|");
+            return `<tr><td>${esc(type)}</td><td>${esc(source)}</td><td>${n}</td></tr>`;
+          }).join("");
+        document.getElementById("fetch-table").innerHTML =
+          `<table><thead><tr><th>Ressource</th><th>Quelle</th><th>Anzahl</th></tr></thead><tbody>${rows}</tbody></table>`;
+        document.getElementById("fetch-json").textContent =
+          JSON.stringify(payload.bundle, null, 2);
+        setStatus(fetchStatus, `${payload.bundle.total} Ressourcen aggregiert.`);
+      } catch (error) {
+        setStatus(fetchStatus, error.message, true);
+      }
+    }
+  </script>
+</body>
+</html>
