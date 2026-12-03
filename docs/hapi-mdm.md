@@ -29,6 +29,30 @@ werden deshalb über die **Identifier-Schnittmenge mit dem MPI-Pool
 verifiziert**; Abruf von Immunization/AllergyIntolerance/Condition),
 `epic` (aktiv: `EPIC_FHIR_BASE_URL` + Backend-OAuth2, siehe unten).
 
+### Epic → CH-VACD → VACD-Server (Producer-Pfad) 2026-12-03
+
+Neu `POST /fhir/vacd/send`: konvertiert wie `/fhir/vacd/convert`
+(CVX→SNOMED, Composition-Synthese, interne Validierung) und versendet
+über die bestehende `/cda/vacd/send`-Pipeline (Patient-Find-or-Create
+am Ziel, Referenz-Rewriting, Dubletten-Abgleich, Import-Guard).
+Anschliessend wird die vom Ziel vergebene Patient-ID als
+`urn:che:epr:ch-vacd:ehr-id`-Identifier in den MPI zurückgeführt
+(`feed_mdm_demographics`, best effort) — damit kennt die föderierte
+Suche die VACD-Quelle auch für Patienten ohne klinischen Record.
+
+Live-Rundreise mit Theodore Mychart: Epic → `/fhir/vacd/send` →
+Demo-Server (Patient `057639ba-…`, 4 Impfungen inkl. Td/Influenza mit
+Chargen); Re-Send idempotent (`no-new-immunizations`, 4 übersprungen);
+föderierter Abruf liefert danach **vacd ok (5) + epic ok**, die
+Impfungen erscheinen quellenübergreifend zusammengeführt.
+
+Dubletten-Guard-Härtung dabei: Mitternacht-UTC-Zeitstempel ≡ reines
+Datum (`_normalized_occurrence`); route/site vergleichen nur, wenn
+beide Seiten Werte tragen (der openEHR-Zielserver verwirft sie beim
+Landen); extension/note/performer/primarySource/reportOrigin ersetzt
+der Zielserver komplett und sie bleiben aussen vor. Kernfelder
+(Dosis, Status, Charge, Datum …) blocken weiterhin strikt.
+
 ### Epic Backend-OAuth2 (JWT-Client-Assertion) 2026-12-03
 
 Die Middleware holt Epic-Access-Tokens jetzt selbst

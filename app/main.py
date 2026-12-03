@@ -70,6 +70,7 @@ from services.umzh_send_service import (
 from services.vacd_send_service import (
     send_vacd_bundle,
     VacdValidationRejected,
+    VACD_EHR_ID_SYSTEM,
     _embed_precreated_resource,
 )
 from services.emediplan_service import (
@@ -94,6 +95,7 @@ from services.fhir_mdm_service import (
     FhirMdmLookupError,
     FhirMdmMatchConflictError,
     MDM_RESOURCE_TYPES,
+    feed_mdm_demographics,
     make_mdm_same_patient_matcher,
     reconcile_mdm_resources,
 )
@@ -2482,6 +2484,20 @@ async def cda_vacd_convert(
 
 @app.post("/fhir/vacd/convert")
 async def fhir_vacd_convert(bundle: dict):
+    bundle = _epic_vacd_source_document(bundle)
+
+    try:
+        converted_bundle = _validate_bundle(
+            _mark_vacd_bundle(_normalize_epic_vacd_bundle(bundle))
+        )
+        return await _validate_converted_bundle(converted_bundle, include_bundle=True)
+    except Exception as ex:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+def _epic_vacd_source_document(bundle: dict) -> dict:
+    """Epic-Payload oder Document-Bundle zum CH-VACD-Quelldokument aufbereiten."""
     if is_epic_immunization_payload(bundle):
         # Epic Immunization.Search liefert ein searchset ohne Composition;
         # Patient und Dokumentstruktur werden hier synthetisiert.
@@ -2519,12 +2535,113 @@ async def fhir_vacd_convert(bundle: dict):
                 "and at least one Immunization"
             ),
         )
+    return bundle
+
+
+def _feed_vacd_assignment_to_mpi(bundle: dict, send_report: dict) -> None:
+    """VACD-Zuordnung in den MPI zurückführen (best effort, blockiert nie).
+
+    Quellen wie Epic haben keinen lokalen klinischen Patienten; die vom
+    VACD-Ziel vergebene Patient-ID wird deshalb als
+    ``urn:che:epr:ch-vacd:ehr-id``-Identifier an die MPI-Identität
+    gehängt, damit die föderierte Suche die VACD-Quelle kennt.
+    """
+    try:
+        assigned_id = ((send_report or {}).get("patient") or {}).get("assigned_id")
+        if not assigned_id:
+            return
+        patient = next(
+            (
+                entry.get("resource")
+                for entry in bundle.get("entry", [])
+                if (entry.get("resource") or {}).get("resourceType") == "Patient"
+            ),
+            None,
+        )
+        if not patient:
+            return
+        feed = copy.deepcopy(patient)
+        identifiers = feed.setdefault("identifier", [])
+        if not any(
+            isinstance(item, dict) and item.get("system") == VACD_EHR_ID_SYSTEM
+            for item in identifiers
+        ):
+            identifiers.append({"system": VACD_EHR_ID_SYSTEM, "value": assigned_id})
+        feed_mdm_demographics(feed)
+    except Exception:
+        logger.warning("MPI feedback after VACD send failed", exc_info=True)
+
+
+@app.post("/fhir/vacd/send")
+async def fhir_vacd_send(
+    bundle: dict,
+    destination_base_url: Optional[str] = Query(None),
+    outbound_authorization: Optional[str] = Query(None),
+):
+    """Epic-Impfdaten (oder CH-VACD-Document-Bundle) konvertieren und an den
+    VACD-Zielserver senden — gleiche Send-Pipeline wie /cda/vacd/send
+    (Patient-Find-or-Create, Referenz-Rewriting, Dubletten-Abgleich,
+    Import-Guard), anschliessend MPI-Rückverknüpfung der Ziel-Patient-ID."""
+    resolved_destination = destination_base_url or VACD_SEND_BASE_URL
+    if not resolved_destination:
+        raise HTTPException(
+            status_code=400,
+            detail="destination_base_url is required (query param or VACD_SEND_BASE_URL env)",
+        )
+
+    source_bundle = _epic_vacd_source_document(bundle)
 
     try:
-        converted_bundle = _validate_bundle(
-            _mark_vacd_bundle(_normalize_epic_vacd_bundle(bundle))
+        converted = _validate_bundle(
+            _mark_vacd_bundle(_normalize_epic_vacd_bundle(source_bundle))
         )
-        return await _validate_converted_bundle(converted_bundle, include_bundle=True)
+        send_report = await run_in_threadpool(
+            send_vacd_bundle,
+            bundle=converted,
+            destination_base_url=resolved_destination,
+            outbound_authorization=outbound_authorization,
+            timeout_seconds=VACD_SEND_TIMEOUT,
+        )
+        _feed_vacd_assignment_to_mpi(converted, send_report)
+        return {
+            "convert": {
+                "bundle_entry_count": len(converted.get("entry", [])),
+            },
+            "send": send_report,
+        }
+    except PatientMatchConflictError as ex:
+        logger.warning("VACD send blocked: %s", ex)
+        return _validation_outcome_response(409, "conflict", str(ex))
+    except (FhirMdmMatchConflictError, FhirResourceMatchConflictError) as ex:
+        logger.warning("VACD send blocked by duplicate/MDM conflict: %s", ex)
+        return _validation_outcome_response(409, "conflict", str(ex))
+    except (FhirMdmLookupError, FhirDuplicateLookupError) as ex:
+        logger.error("FHIR lookup failed during VACD send: %s", type(ex).__name__)
+        return _validation_outcome_response(502, "exception", "FHIR lookup unavailable; send blocked")
+    except (PatientLookupError, requests.RequestException) as ex:
+        logger.error("VACD destination lookup or write failed: %s", type(ex).__name__)
+        return _validation_outcome_response(502, "exception", "VACD destination lookup or write failed; send blocked")
+    except VacdValidationRejected as ex:
+        logger.warning("VACD external send blocked by validation: phase=%s", ex.phase)
+        outcome = copy.deepcopy(ex.outcome)
+        if ex.phase == "before-bundle":
+            outcome["issue"].append({
+                "severity": "information",
+                "code": "informational",
+                "diagnostics": (
+                    "Document not sent; destination patient step already completed. "
+                    "A patient may have been created."
+                ),
+            })
+        return JSONResponse(
+            status_code=422,
+            media_type="application/fhir+json",
+            content=outcome,
+            headers={"X-VACD-Validation-Phase": ex.phase},
+        )
+    except FhirValidationError as ex:
+        logger.error("VACD external send blocked: %s", ex)
+        return _validation_outcome_response(502, "exception", str(ex))
     except Exception as ex:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(ex))

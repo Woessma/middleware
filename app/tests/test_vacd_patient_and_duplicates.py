@@ -503,6 +503,17 @@ class VacdDuplicateTests(unittest.TestCase):
         with self.assertRaisesRegex(PatientMatchConflictError, "field: doseQuantity"):
             _same_immunization(changed, vaccination())
 
+    def test_midnight_utc_timestamp_equals_plain_date(self):
+        # Epic liefert nur das Datum, der Zielserver speichert Mitternacht-UTC:
+        # kein Konflikt, dieselbe Impfung.
+        incoming = vaccination()
+        existing = vaccination()
+        existing["occurrenceDateTime"] = incoming["occurrenceDateTime"] + "T00:00:00+00:00"
+        self.assertTrue(_same_immunization(incoming, existing))
+        existing["occurrenceDateTime"] = incoming["occurrenceDateTime"] + "T12:30:00+00:00"
+        with self.assertRaisesRegex(PatientMatchConflictError, "occurrenceDateTime"):
+            _same_immunization(incoming, existing)
+
     def test_clinical_match_requires_date_code_and_lot(self):
         other_id = vaccination(value="other-source")
         self.assertTrue(_same_immunization(other_id, vaccination()))

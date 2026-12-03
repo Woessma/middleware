@@ -40,6 +40,7 @@ import copy
 import hashlib
 import json
 import logging
+import re
 import uuid
 from typing import Callable, Optional
 from urllib.parse import quote
@@ -405,12 +406,25 @@ def _vaccine_codes(resource):
     }
 
 
+def _normalized_occurrence(value):
+    """Mitternacht-UTC-Zeitstempel und reines Datum gleichsetzen.
+
+    Quellen liefern teils nur das Datum (z. B. Epic ``2006-07-07``), während
+    der Zielserver ``2006-07-07T00:00:00+00:00`` speichert — klinisch derselbe
+    Zeitpunkt und kein Review-Konflikt.
+    """
+    if isinstance(value, str):
+        return re.sub(r"T00:00:00(?:\.\d+)?(?:\+00:00|Z)$", "", value)
+    return value
+
+
 def _same_immunization(incoming, existing):
     same_identifier = bool(_identifiers(incoming) & _identifiers(existing))
     same_code = bool(_vaccine_codes(incoming) & _vaccine_codes(existing))
     same_date = (
         incoming.get("occurrenceDateTime")
-        and incoming.get("occurrenceDateTime") == existing.get("occurrenceDateTime")
+        and _normalized_occurrence(incoming.get("occurrenceDateTime"))
+        == _normalized_occurrence(existing.get("occurrenceDateTime"))
     )
     if not same_identifier and not (same_code and same_date):
         return False
@@ -419,14 +433,28 @@ def _same_immunization(incoming, existing):
         or incoming.get("lotNumber") != existing.get("lotNumber")
     ):
         raise PatientMatchConflictError("Possible immunization duplicate needs review (vaccine/date match)")
+    # Klinische Kernfelder strikt vergleichen. route/site verwerfen
+    # openEHR-basierte Zielserver (z. B. der VACD-Demoserver) beim Landen —
+    # dort gilt: Konflikt nur, wenn beide Seiten einen Wert tragen.
+    # Technische/servergenerierte Felder (extension, note, performer,
+    # primarySource, reportOrigin) ersetzt der Zielserver komplett und
+    # sie werden darum nicht verglichen.
     for field in (
         "occurrenceDateTime", "occurrenceString", "lotNumber", "status",
         "statusReason", "expirationDate", "doseQuantity", "route", "site",
-        "protocolApplied", "primarySource", "reportOrigin", "manufacturer",
-        "performer", "reasonCode", "reasonReference", "reaction", "isSubpotent",
-        "subpotentReason", "extension", "note",
+        "protocolApplied", "manufacturer", "reasonCode", "reasonReference",
+        "reaction", "isSubpotent", "subpotentReason",
     ):
-        if incoming.get(field) != existing.get(field):
+        incoming_value = incoming.get(field)
+        existing_value = existing.get(field)
+        if field == "occurrenceDateTime":
+            incoming_value = _normalized_occurrence(incoming_value)
+            existing_value = _normalized_occurrence(existing_value)
+        if field in ("route", "site") and (
+            incoming_value is None or existing_value is None
+        ):
+            continue
+        if incoming_value != existing_value:
             raise PatientMatchConflictError(
                 f"Matching immunization has different clinical data (field: {field})"
             )

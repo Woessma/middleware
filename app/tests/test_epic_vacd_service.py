@@ -116,5 +116,53 @@ class EpicVacdServiceTests(unittest.TestCase):
             build_vacd_source_bundle({"patient": _PATIENT, "immunizations": []})
 
 
+class FhirVacdSendEndpointTests(unittest.TestCase):
+    def test_send_converts_sends_and_feeds_mpi(self):
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from main import app
+
+        searchset = _load_searchset()
+        searchset["entry"].append({"resource": dict(_PATIENT)})
+        converted = {"resourceType": "Bundle", "entry": [
+            {"resource": {"resourceType": "Patient", "id": "p1",
+                          "identifier": [{"system": "sys", "value": "v1"}]}},
+        ]}
+        report = {"status": "sent", "patient": {"assigned_id": "vacd-77", "ok": True}}
+
+        with (
+            patch("main._validate_bundle", return_value=converted) as validate,
+            patch("main.send_vacd_bundle", return_value=report) as send,
+            patch("main.feed_mdm_demographics") as feed,
+        ):
+            client = TestClient(app)
+            response = client.post(
+                "/fhir/vacd/send?destination_base_url=https://vacd.example/fhir",
+                json=searchset,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["send"], report)
+        validate.assert_called_once()
+        self.assertEqual(
+            send.call_args.kwargs["destination_base_url"], "https://vacd.example/fhir"
+        )
+        fed_patient = feed.call_args.args[0]
+        self.assertIn(
+            {"system": "urn:che:epr:ch-vacd:ehr-id", "value": "vacd-77"},
+            fed_patient["identifier"],
+        )
+
+    def test_send_requires_destination(self):
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from main import app
+
+        with patch("main.VACD_SEND_BASE_URL", ""):
+            client = TestClient(app)
+            response = client.post("/fhir/vacd/send", json={"resourceType": "Bundle"})
+        self.assertEqual(response.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
