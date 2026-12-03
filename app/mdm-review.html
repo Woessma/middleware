@@ -67,18 +67,14 @@
     werden nicht verändert.
   </p>
 
-  <section class="card" aria-labelledby="auth-heading">
-    <h2 id="auth-heading">Anmeldung</h2>
+  <section class="card" aria-label="Verbindung und Authentifizierung">
+    <input id="keycloakClientId" type="hidden" value="app-omnilink-cardtest">
     <div class="row">
-      <label for="keycloakClientId">Keycloak Client-ID
-        <input id="keycloakClientId" type="text" autocomplete="off" value="app-omnilink-cardtest">
-      </label>
       <div class="actions">
-        <button id="keycloakLoginBtn" type="button">Anmelden</button>
-        <button id="keycloakLogoutBtn" class="secondary" type="button">Abmelden</button>
+        <button id="keycloakLoginBtn" type="button">Mit Keycloak anmelden</button>
       </div>
+      <p id="keycloakStatus" class="status" role="status">Kein Keycloak-Token aktiv.</p>
     </div>
-    <p id="keycloakStatus" class="status" role="status">Kein Keycloak-Token aktiv.</p>
   </section>
 
   <section class="card" aria-labelledby="links-heading">
