@@ -98,6 +98,10 @@ class GatewayPayloadToleranceTests(unittest.TestCase):
         self.assertEqual(
             extract_echosos_url(base64.b64encode(multipart)), link.decode()
         )
+        # Mirth liefert Base64 zeilenumgebrochen (encodebytes-Stil).
+        self.assertEqual(
+            extract_echosos_url(base64.encodebytes(multipart)), link.decode()
+        )
         # Pures Base64 eines Links ebenso; Klartext bleibt unangetastet.
         self.assertEqual(extract_echosos_url(base64.b64encode(link)), link.decode())
         self.assertEqual(extract_echosos_url(link), link.decode())

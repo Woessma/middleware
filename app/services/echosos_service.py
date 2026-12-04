@@ -46,7 +46,9 @@ def _maybe_decode_base64_payload(raw_bytes):
     if len(stripped) < 16 or not re.fullmatch(rb"[A-Za-z0-9+/\s]+={0,2}", stripped):
         return raw_bytes
     try:
-        decoded = base64.b64decode(stripped, validate=True)
+        # Mirth liefert Base64 zeilenumgebrochen; validate=True verlangt
+        # ein whitespacefreies Alphabet.
+        decoded = base64.b64decode(re.sub(rb"\s+", b"", stripped), validate=True)
     except (binascii.Error, ValueError):
         return raw_bytes
     if (
