@@ -197,11 +197,11 @@ JSON-Body (`Content-Type: application/json`), genau **eine** Form:
 {"goldenId": "<MPI-Golden-ID>"}
 ```
 
-Datei-Varianten (QR-Bild/PKPass): Body-Typ **File/Binary** (NICHT
-Multipart Form) mit `Content-Type: image/png` bzw.
-`application/vnd.apple.pkpass`; der EchoSOS-Link geht alternativ als
-`text/plain`-Raw-Body. Der Dispatcher liest Binärdaten als Base64 ein,
-die Middleware dekodiert transparent.
+Datei-Varianten (QR-Bild/PKPass): Body-Typ **File/Binary** oder
+**Multipart Form** (Feld `file`) — beides funktioniert; der Dispatcher
+liest Binärdaten und Multipart als Base64 ein, die Middleware
+dekodiert und entpackt transparent. Der EchoSOS-Link geht alternativ
+als `text/plain`-Raw-Body.
 
 Antworten: `200` Logobject (+`X-MDM-Sources`), `404` kein MPI-Treffer
 (`sourceUrl`/QR fällt stattdessen aufs reine QR-JSON zurück), `409`

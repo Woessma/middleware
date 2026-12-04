@@ -49,11 +49,40 @@ def _maybe_decode_base64_payload(raw_bytes):
         decoded = base64.b64decode(stripped, validate=True)
     except (binascii.Error, ValueError):
         return raw_bytes
-    if decoded.startswith(_BINARY_MAGIC_PREFIXES) or decoded.lstrip().startswith(
-        (b"http://", b"https://")
+    if (
+        decoded.startswith(_BINARY_MAGIC_PREFIXES)
+        or decoded.lstrip().startswith((b"http://", b"https://"))
+        or (
+            decoded.lstrip().startswith(b"--")
+            and b"Content-Disposition" in decoded[:2048]
+        )
     ):
         return decoded
     return raw_bytes
+
+
+def _extract_multipart_file(raw_bytes):
+    """Ersten Datei-Part aus einem rohen multipart/form-data-Body ziehen.
+
+    Für API-Clients, deren Multipart-Umschlag unzerlegt ankommt (z. B.
+    binär eingelesen über den BridgeLink-Dispatcher). Liefert None,
+    wenn der Body kein Multipart ist.
+    """
+    body = bytes(raw_bytes or b"")
+    if not body.lstrip().startswith(b"--") or b"Content-Disposition" not in body[:2048]:
+        return None
+    boundary = body.lstrip().split(b"\r\n", 1)[0].strip()
+    if len(boundary) < 3:
+        return None
+    for part in body.split(boundary):
+        header_end = part.find(b"\r\n\r\n")
+        if header_end < 0 or b"Content-Disposition" not in part[:header_end]:
+            continue
+        payload = part[header_end + 4:]
+        if payload.endswith(b"\r\n"):
+            payload = payload[:-2]
+        return payload
+    return None
 ECHOSOS_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos"
 ECHOSOS_ALLERGY_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos-allergy"
 ECHOSOS_CONDITION_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos-condition"
@@ -141,6 +170,9 @@ def _barcode_from_pkpass(raw_bytes):
 
 def extract_echosos_url(raw_bytes, content_type=None):
     raw_bytes = _maybe_decode_base64_payload(raw_bytes)
+    multipart_payload = _extract_multipart_file(raw_bytes)
+    if multipart_payload is not None:
+        raw_bytes = _maybe_decode_base64_payload(multipart_payload)
     if raw_bytes[:2] == b"PK" or content_type == "application/vnd.apple.pkpass":
         value = _barcode_from_pkpass(raw_bytes)
     elif raw_bytes.lstrip().startswith((b"http://", b"https://")):

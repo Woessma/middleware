@@ -81,6 +81,28 @@ class EchoSosReviewTests(unittest.TestCase):
             self.assertIn("MPI", outcome["issue"][0]["diagnostics"])
 
 
+class GatewayPayloadToleranceTests(unittest.TestCase):
+    def test_extract_unwraps_base64_and_multipart_envelopes(self):
+        import base64
+        from services.echosos_service import extract_echosos_url
+
+        link = b"https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"
+        boundary = b"----brunoBoundary42"
+        multipart = (b"--" + boundary + b"\r\n"
+                     b'Content-Disposition: form-data; name="file"; filename="qr.txt"\r\n'
+                     b"Content-Type: text/plain\r\n\r\n" + link + b"\r\n"
+                     b"--" + boundary + b"--\r\n")
+        # Roher Multipart-Umschlag und Base64(Multipart) wie ueber den
+        # BridgeLink-Dispatcher liefern beide den Link.
+        self.assertEqual(extract_echosos_url(multipart), link.decode())
+        self.assertEqual(
+            extract_echosos_url(base64.b64encode(multipart)), link.decode()
+        )
+        # Pures Base64 eines Links ebenso; Klartext bleibt unangetastet.
+        self.assertEqual(extract_echosos_url(base64.b64encode(link)), link.decode())
+        self.assertEqual(extract_echosos_url(link), link.decode())
+
+
 class EchoSosServiceTests(unittest.TestCase):
     def test_poc_notfall_logobject_maps_available_data_and_leaves_unknowns_null(self):
         data = parse_echosos_data(
