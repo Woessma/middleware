@@ -29,9 +29,10 @@ Das POC-JSON-Schema bleibt unverändert und enthält keine Impfungen.
 
 FHIR-Medikationen werden nur mit `MedicationStatement.status: active`
 uebernommen. Beide Wege erzeugen POC-JSON und schreiben weder nach HAPI noch
-ueber BridgeLink. Der bestehende klinische Import
-`POST /echosos/import` bleibt unveraendert und schreibt weiterhin ueber
-BridgeLink.
+ueber BridgeLink. Der fruehere klinische Import
+`POST /echosos/import` ist seit 2026-12-04 zurueckgebaut (HTTP 410):
+EchoSOS liefert keinen stabilen Identifier, ein Import in den klinischen
+Server widerspricht dem MPI-Konzept.
 
 Die Auswahl-, FHIR-Lese- und No-write-Regressionspruefungen bestanden; der
 POC wurde separat in der Middleware ausgeliefert.

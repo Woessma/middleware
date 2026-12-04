@@ -538,81 +538,19 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.headers = {"Authorization": "Bearer test-token"}
 
     @patch("main.requests.post")
-    def test_proxies_echo_import_body_and_authentication(self, mock_post):
-        upstream = Mock()
-        upstream.status_code = 200
-        upstream.content = b'{"resourceType":"Bundle","type":"transaction-response"}'
-        upstream.headers = {"Content-Type": "application/json;charset=utf-8"}
-        mock_post.return_value = upstream
-        body = b"----boundary\r\npayload\r\n----boundary--\r\n"
-        content_type = "multipart/form-data; boundary=boundary"
-
+    def test_echosos_import_is_disabled_with_410(self, mock_post):
+        # Rueckgebaut: kein stabiler EchoSOS-Identifier -> kein klinischer
+        # Import (MPI-Konzept). Es darf nichts an BridgeLink gehen.
         response = self.client.post(
             "/echosos/import",
-            content=body,
-            headers={
-                **self.headers,
-                "Content-Type": content_type,
-                "Accept": "application/json",
-            },
+            content=b"https://eid.echosos.com/#f=Test&l=Beispiel&g=fGBP",
+            headers={**self.headers, "Content-Type": "text/plain; charset=utf-8"},
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, upstream.content)
-        self.assertEqual(
-            response.headers["content-type"],
-            "application/json;charset=utf-8",
-        )
-        mock_post.assert_called_once_with(
-            "https://api.omnilink.ch/v1/echosos/resolve",
-            data=body,
-            headers={
-                "Authorization": "Bearer test-token",
-                "Accept": "application/json",
-                "Content-Type": content_type,
-            },
-            timeout=300,
-        )
-
-    @patch("main.requests.post")
-    def test_forwards_raw_camera_and_file_bodies_unchanged(self, mock_post):
-        upstream = Mock()
-        upstream.status_code = 200
-        upstream.content = b'{"resourceType":"Bundle","type":"transaction-response"}'
-        upstream.headers = {"Content-Type": "application/json"}
-        mock_post.return_value = upstream
-
-        for body, content_type in (
-            (
-                b"https://eid.echosos.com/#f=Test&l=Beispiel&g=fGBP",
-                "text/plain; charset=utf-8",
-            ),
-            (b"\x89PNG\r\n\x1a\nsynthetic", "image/png"),
-            (b"PKsynthetic", "application/vnd.apple.pkpass"),
-        ):
-            with self.subTest(content_type=content_type):
-                response = self.client.post(
-                    "/echosos/import",
-                    content=body,
-                    headers={
-                        **self.headers,
-                        "Content-Type": content_type,
-                        "Accept": "application/json",
-                    },
-                )
-
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(mock_post.call_args.kwargs["data"], body)
-                self.assertEqual(
-                    mock_post.call_args.kwargs["headers"]["Content-Type"],
-                    content_type,
-                )
-
-    @patch("main.requests.post")
-    def test_rejects_echo_import_without_bearer_token(self, mock_post):
-        response = self.client.post("/echosos/import", content=b"payload")
-
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.status_code, 410)
+        outcome = response.json()
+        self.assertEqual(outcome["resourceType"], "OperationOutcome")
+        self.assertIn("MPI", outcome["issue"][0]["diagnostics"])
         mock_post.assert_not_called()
 
     @patch("main.requests.get")

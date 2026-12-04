@@ -358,6 +358,13 @@
     <div class="eyebrow">ECHOSOS / FHIR</div>
     <h1>Notfallpass importieren</h1>
     <p class="subtitle">QR lesen, Patient abgleichen, FHIR-Daten anzeigen.</p>
+    <p class="status error" style="display:block">
+      <strong>Usecase zurückgebaut:</strong> EchoSOS liefert keinen stabilen
+      Identifier — ein Import in den klinischen Server widerspricht dem
+      MPI-Konzept und ist serverseitig deaktiviert (HTTP 410). Lesend steht der
+      <a href="/echosos-poc-notfall-test.html">EchoSOS-Notfall-Usecase (POC-Logobject)</a>
+      zur Verfügung.
+    </p>
 
     <div id="status" class="status" role="status"></div>
     <input id="keycloakClientId" type="hidden" value="app-omnilink-cardtest">

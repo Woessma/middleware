@@ -103,7 +103,6 @@ from services.fhir_mdm_service import (
 from services.cda_technical_identity import CdaTechnicalSourceConflict
 from services.emediplan_qr_service import extract_emediplan_payload_from_file, resolve_emediplan_payload
 from services.echosos_service import (
-    import_echosos,
     extract_echosos_url,
     parse_echosos_data,
     to_poc_notfall_logobject,
@@ -111,7 +110,7 @@ from services.echosos_service import (
     EchoSosPatientMatchConflictError,
 )
 from services.echosos_review_service import (
-    authorize_echosos, confirm_patient_review, review_echosos, start_patient_review,
+    authorize_echosos, confirm_patient_review, start_patient_review,
 )
 from services.card_analysis_service import analyze_card
 from services.terminology_service import (
@@ -192,7 +191,7 @@ BRIDGELINK_EMEDIPLAN_IMPORT_URL = os.getenv(
     "BRIDGELINK_EMEDIPLAN_IMPORT_URL",
     "https://api.omnilink.ch/v1/emediplan/import",
 )
-ECHOSOS_IMPORT_URL = "https://api.omnilink.ch/v1/echosos/resolve"
+
 
 def _validate_bundle(bundle):
     enrichment_report = enrich_bundle_terminology(bundle)
@@ -1359,38 +1358,13 @@ async def echosos_poc_notfall_logobject(request: Request):
 
 @app.post("/echosos/import")
 async def echosos_import_proxy(request: Request):
-    headers = {"Authorization": _bridge_link_authorization(request)}
-    for header_name in ("accept", "content-type"):
-        header_value = request.headers.get(header_name)
-        if header_value:
-            headers[header_name.title()] = header_value
-
-    body = await request.body()
-    try:
-        upstream = await run_in_threadpool(
-            requests.post,
-            ECHOSOS_IMPORT_URL,
-            data=body,
-            headers=headers,
-            timeout=300,
-        )
-    except requests.RequestException as exc:
-        logger.warning("BridgeLink EchoSOS import failed: %s", exc)
-        raise HTTPException(
-            status_code=502,
-            detail="BridgeLink EchoSOS endpoint unavailable",
-        ) from exc
-
-    response_headers = {
-        header_name: upstream.headers[header_name]
-        for header_name in ("Content-Type", "WWW-Authenticate", "Retry-After", "Location")
-        if header_name in upstream.headers
-    }
-    response_headers["Cache-Control"] = "no-store"
-    return Response(
-        content=upstream.content,
-        status_code=upstream.status_code,
-        headers=response_headers,
+    logger.warning("Disabled EchoSOS clinical import requested (/echosos/import)")
+    return _validation_outcome_response(
+        410,
+        "not-supported",
+        "EchoSOS import into the clinical server is disabled: EchoSOS provides "
+        "no stable identifier, so imports conflict with the MPI concept. "
+        "Use the read-only /echosos/poc-notfall-logobject flow.",
     )
 
 
@@ -3406,47 +3380,19 @@ async def emediplan_qr_import(
 
 
 @app.post("/echosos/qr")
-async def echosos_qr_import(
-    request: Request,
-    file: Optional[UploadFile] = File(None),
-):
-    if file is not None:
-        raw_bytes = await file.read()
-        content_type = file.content_type
-    else:
-        raw_bytes = await request.body()
-        content_type = request.headers.get("content-type")
-
-    if not raw_bytes:
-        raise HTTPException(
-            status_code=400,
-            detail="No file provided (PKPass, PDF or QR code image)",
-        )
-
-    try:
-        if file is None and (
-            (content_type or "").split(";", 1)[0].strip().lower() == "application/json"
-            or raw_bytes.lstrip().startswith(b"{")
-        ):
-            payload = json.loads(raw_bytes)
-            status, result = await run_in_threadpool(
-                review_echosos, payload, request.headers.get("authorization", ""),
-            )
-            return JSONResponse(status_code=status, content=result, headers={"Cache-Control": "no-store"})
-        author = request.headers.get("x-authenticated-user", "unknown").strip() or "unknown"
-        return import_echosos(raw_bytes, content_type, author=author)
-    except PmlcAuthError as ex:
-        raise HTTPException(status_code=ex.status_code, detail=str(ex)) from ex
-    except FhirMdmMatchConflictError as ex:
-        raise HTTPException(status_code=409, detail=str(ex)) from ex
-    except ValueError as ex:
-        raise HTTPException(status_code=400, detail=str(ex))
-    except (FhirMdmLookupError, requests.RequestException) as ex:
-        logger.exception("FHIR MDM preflight failed during EchoSOS import")
-        raise HTTPException(status_code=502, detail="FHIR MDM preflight unavailable") from ex
-    except Exception as ex:
-        traceback.print_exc()
-        raise HTTPException(status_code=502, detail=f"EchoSOS/FHIR request failed: {ex}")
+async def echosos_qr_import(request: Request):
+    # Rueckgebaut: EchoSOS liefert keinen stabilen Identifier; ein Schreib-
+    # Import in den klinischen Server widerspricht dem MPI-Konzept
+    # (Dubletten ohne deterministischen Upsert-Schluessel). Lesend bleibt
+    # /echosos/poc-notfall-logobject.
+    logger.warning("Disabled EchoSOS clinical import requested (/echosos/qr)")
+    return _validation_outcome_response(
+        410,
+        "not-supported",
+        "EchoSOS import into the clinical server is disabled: EchoSOS provides "
+        "no stable identifier, so imports conflict with the MPI concept. "
+        "Use the read-only /echosos/poc-notfall-logobject flow.",
+    )
 
 
 @app.post("/card/analyze")

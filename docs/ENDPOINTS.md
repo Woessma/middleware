@@ -141,10 +141,12 @@ Ohne Medikationsressourcen bleibt das bisherige Verhalten erhalten.
 auf Importbundles aus; reine Konvertierungsendpunkte ohne Importvorbereitung
 bleiben schreibfrei und fragen MDM nicht ab.
 
-Die Rohdaten-Proxys `/cda/import` und `/echosos/import` fuehren selbst keine
+Die Rohdaten-Proxys `/cda/import` fuehren selbst keine
 MDM-Vorpruefung aus. CDA erhaelt sie nur, wenn BridgeLink wie dokumentiert
-`/cda/prepare` als Callback verwendet. `/echosos/import` leitet direkt an
-BridgeLink weiter; dessen Import braucht eine eigene MDM-Integration.
+`/cda/prepare` als Callback verwendet. Der EchoSOS-Import
+(`/echosos/import`, `/echosos/qr`) ist seit 2026-12-04 deaktiviert
+(HTTP 410): EchoSOS liefert keinen stabilen Identifier, ein klinischer
+Import widerspricht dem MPI-Konzept.
 
 **CDA-Gateway-Pfad noch abgleichen:** Die lokalen OL_ROUTING-/Channel-XMLs
 verwenden `/v1/cda/import -> /cda/prepare`. Die erfolgreiche
@@ -600,8 +602,8 @@ der Terminology-Service validiert zusaetzlich die von ihm unterstuetzten Codes.
 
 | Zugriff | Methode | URL | Antwort |
 |---|---|---|---|
-| Extern ueber BridgeLink | `POST` | `https://api.omnilink.ch/v1/echosos/resolve` | HAPI-Ergebnis als FHIR-Bundle mit `type: transaction-response` |
-| Browser-Import ueber Same-Origin-Proxy | `POST` | `/echosos/import` | Leitet den authentifizierten Request an den festen BridgeLink-Endpunkt weiter |
+| Extern ueber BridgeLink | `POST` | `https://api.omnilink.ch/v1/echosos/resolve` | Veraltet: Middleware-Callback `/echosos/qr` antwortet HTTP 410 |
+| Browser-Import ueber Same-Origin-Proxy | `POST` | `/echosos/import` | Deaktiviert, HTTP 410 mit OperationOutcome (kein stabiler EchoSOS-Identifier; widerspricht dem MPI-Konzept) |
 | Lokale QR-Vorschau | `POST` | `/echosos/preview` | Dekodiert rohe URL-, Bild- oder PKPass-Daten mit Bearer-Header; alle erkannten Felder, kein BridgeLink-/FHIR-Zugriff und kein Write |
 | POC-Notfall-Logobject | `POST` | `/echosos/poc-notfall-logobject` | Erzeugt POC-JSON aus der bestätigten MDM-Akte zu `{"patientId":"<FHIR-ID>"}` oder aus EchoSOS-Rohdaten mit optionaler MDM-Ergänzung; EchoSOS-Keycloak-Berechtigung, keine Writes |
 | POC-Patientensuche | `GET` | `/echosos/poc-notfall-patients` | Sucht per `identifier` oder `family`, `given`, `birthdate`; zeigt bestätigte MDM-Quellen unter ihrer Golden ID, mit Hinweis auf weitere Treffer; EchoSOS-Keycloak-Berechtigung |
@@ -626,9 +628,8 @@ schreibt dieses Bundle nach HAPI und gibt die Transaction-Antwort zurueck.
 Der externe Pfad ist keine zusaetzliche FastAPI-Route.
 
 Seit 2026-10-29 sendet der Browser Bild-/PKPass-Dateien nur an die lokale
-Vorschau `/echosos/preview`. Fuer den anschliessenden Import ueber
-`/echosos/import` und BridgeLink verwendet er ausschliesslich den geprueften
-`source_url`-EchoSOS-Link als `text/plain; charset=utf-8`.
+Vorschau `/echosos/preview`. Der anschliessende Import ueber
+`/echosos/import` ist seit 2026-12-04 deaktiviert (HTTP 410).
 Neue EchoSOS-Allergieangaben werden als `unconfirmed` mit dem Patienten als
 `asserter` angelegt; vorhandene Bewertungen bleiben beim Wiederimport erhalten.
 

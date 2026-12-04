@@ -62,73 +62,23 @@ def _searchset(entries=(), **fields):
 
 
 class EchoSosReviewTests(unittest.TestCase):
-    def test_review_groups_candidates_and_requires_bound_single_use_confirmation(self):
-        source = {"resourceType": "Patient", "id": "source"}
-        golden = {
-            "resourceType": "Patient", "id": "golden", "birthDate": "1980-01-01",
-            "identifier": [{"system": "urn:oid:2.16.756.5.32", "value": "7561234567897"}],
-            "meta": {"tag": [{"system": MDM_RECORD_STATUS_SYSTEM, "code": "GOLDEN_RECORD"}]},
-        }
-        clinical = {
-            "resourceType": "Patient", "id": "clinical-7", "birthDate": "1980-01-01",
-            "name": [{"family": "Beispiel", "given": ["Max"]}],
-        }
-        app_client = TestClient(app)
-        claims = {"iss": "issuer", "sub": "reviewer", "azp": "client"}
-        prefix = "services.echosos_review_service."
-        qr = {"sourceUrl": URL}
-
-        def post(data):
-            return app_client.post("/echosos/qr", json={**qr, **data},
-                                   headers={"Authorization": "Bearer synthetic"})
-
-        with (
-            patch(prefix + "authorize_keycloak", return_value=claims) as auth,
-            patch(prefix + "import_echosos", side_effect=FhirMdmMatchConflictError("possible")),
-            patch(prefix + "find_mdm_matches", return_value=[
-                {"resource": record, "grade": "possible"} for record in (source, golden)
-            ]),
-            patch(prefix + "find_linked_golden_id", return_value="golden"),
-            patch(prefix + "find_clinical_by_identity", return_value=clinical),
-            patch(prefix + "requests.get", return_value=Mock(**{"json.return_value": golden})),
-            patch("services.echosos_service._blood_observations", side_effect=lambda _, ref, __: [
-                {"resourceType": "Observation", "subject": {"reference": ref}},
-            ]),
-            patch("services.echosos_service._existing_resource_id", return_value=None),
+    def test_qr_import_endpoint_is_disabled_with_410(self):
+        # Rueckgebaut: EchoSOS liefert keinen stabilen Identifier; der
+        # klinische Import (inkl. Review-Bestaetigung) widerspricht dem
+        # MPI-Konzept und ist deaktiviert.
+        client = TestClient(app)
+        for content, content_type in (
+            (json.dumps({"action": "review", "sourceUrl": URL}), "application/json"),
+            (b"\x89PNG\r\n\x1a\nsynthetic", "image/png"),
         ):
-            review = app_client.post(
-                "/echosos/qr", content=json.dumps({**qr, "action": "review"}),
-                headers={"Authorization": "Bearer synthetic", "Content-Type": "text/plain"},
+            response = client.post(
+                "/echosos/qr", content=content,
+                headers={"Authorization": "Bearer synthetic", "Content-Type": content_type},
             )
-            self.assertEqual(review.status_code, 409)
-            self.assertEqual(review.headers["cache-control"], "no-store")
-            data = review.json()
-            self.assertEqual(data["code"], "patient_review_required")
-            self.assertEqual([x["patientId"] for x in data["candidates"]], ["clinical-7"])
-            confirm = {"action": "confirm", "reviewId": data["reviewId"],
-                       "patientId": "clinical-7", "identityVerified": True}
-            self.assertEqual(post({**confirm, "identityVerified": False}).status_code, 400)
-            self.assertEqual(post({**confirm, "patientId": "source"}).status_code, 409)
-            self.assertEqual(post({**confirm, "sourceUrl": COMPACT_QR_URL}).status_code, 409)
-            auth.return_value = {**claims, "sub": "someone-else"}
-            self.assertEqual(post(confirm).status_code, 409)
-            auth.return_value = claims
-            result = post(confirm)
-            self.assertEqual(result.status_code, 200)
-            entries = result.json()["entry"]
-            self.assertEqual([e["resource"]["resourceType"] for e in entries], ["Observation"])
-            self.assertEqual(entries[0]["resource"]["subject"]["reference"], "Patient/clinical-7")
-            self.assertEqual(post(confirm).status_code, 409)
-
-    def test_unauthorized_review_does_not_read_mdm_candidates(self):
-        with (
-            patch("services.echosos_review_service.authorize_keycloak",
-                  side_effect=PmlcAuthError(403, "denied")),
-            patch("services.echosos_review_service.import_echosos") as importer,
-        ):
-            response = TestClient(app).post("/echosos/qr", json={"action": "review", "sourceUrl": URL})
-            self.assertEqual(response.status_code, 403)
-            importer.assert_not_called()
+            self.assertEqual(response.status_code, 410)
+            outcome = response.json()
+            self.assertEqual(outcome["resourceType"], "OperationOutcome")
+            self.assertIn("MPI", outcome["issue"][0]["diagnostics"])
 
 
 class EchoSosServiceTests(unittest.TestCase):
