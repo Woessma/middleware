@@ -1352,7 +1352,10 @@ async def echosos_poc_notfall_logobject(request: Request):
         raise HTTPException(status_code=502, detail="FHIR-Patientendaten ungültig") from exc
     headers = {"Cache-Control": "no-store"}
     if federation_summary:
-        headers["X-MDM-Sources"] = _mdm_sources_header(federation_summary)
+        # Die interne Akte ist an dieser Stelle bereits erfolgreich geladen.
+        headers["X-MDM-Sources"] = _mdm_sources_header(
+            [{"key": "intern", "status": "ok"}, *federation_summary]
+        )
     return JSONResponse(enriched, headers=headers)
 
 
@@ -1697,7 +1700,9 @@ async def echosos_mdm_everything(patient_id: str, request: Request):
     federation_summary = await _extend_chart_with_federation(bundle)
     headers = {"Cache-Control": "no-store"}
     if federation_summary:
-        headers["X-MDM-Sources"] = _mdm_sources_header(federation_summary)
+        headers["X-MDM-Sources"] = _mdm_sources_header(
+            [{"key": "intern", "status": "ok"}, *federation_summary]
+        )
     return JSONResponse(bundle, media_type="application/fhir+json", headers=headers)
 
 

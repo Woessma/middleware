@@ -398,6 +398,13 @@
           selectedPatient = null;
           $('selectedPatient').hidden = true;
           updateSubmitState();
+          if (patients.length === 1 && (patients[0].id || patients[0].goldenId)) {
+            // Eindeutiger Treffer: direkt auswählen und POC-JSON erzeugen.
+            selectPatient(patients[0]);
+            show('Eindeutiger Treffer — POC-JSON wird erzeugt…');
+            await readLogobject();
+            return;
+          }
           show(patients.length ? 'Bitte einen Patienten aus den Treffern auswählen.' : 'Keine Patienten gefunden.');
         } finally {
           clearTimeout(timeout);
@@ -496,7 +503,7 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${data?.detail || 'Notfall-Logobject konnte nicht erzeugt werden.'}`);
       $('result').textContent = JSON.stringify(data, null, 2);
       const mdmSources = response.headers.get('X-MDM-Sources');
-      const sourceNote = mdmSources ? ` Quellen (MDM): intern=ok, ${mdmSources}.` : '';
+      const sourceNote = mdmSources ? ` Quellen (MDM): ${mdmSources}.` : '';
       show((patientMode
         ? 'POC-JSON aus der verknüpften FHIR-Akte erzeugt. Es wurde nichts gespeichert.'
         : 'POC-JSON aus EchoSOS-Daten erzeugt. FHIR wurde, falls möglich, nur lesend ergänzt; es wurde nichts gespeichert.')
