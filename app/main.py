@@ -9,7 +9,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
@@ -1401,6 +1401,16 @@ async def echosos_poc_notfall_logobject_get(request: Request):
     qr_fallback = bool(source_url)
     data = None
     if source_url:
+        # Kulanz: doppelt encodierte Links (z. B. vor-encodierter Wert im
+        # Bruno-Params-Tab, der erneut encodiert wurde) einmal zusätzlich
+        # decodieren.
+        if re.match(r"(?i)^https?%3a", source_url):
+            source_url = unquote(source_url)
+        if not source_url.lower().startswith("https://eid.echosos.com/"):
+            raise HTTPException(
+                status_code=400,
+                detail="source_url muss ein EchoSOS-Link (https://eid.echosos.com/…) sein",
+            )
         try:
             data = parse_echosos_data(source_url)
         except ValueError as exc:
