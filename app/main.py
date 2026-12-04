@@ -1220,6 +1220,57 @@ async def echosos_poc_notfall_logobject(request: Request):
             raise HTTPException(status_code=400, detail="Ungültiger Request") from exc
         patient_id = body.get("patientId") if isinstance(body, dict) else None
         golden_id = body.get("goldenId") if isinstance(body, dict) else None
+        body = body if isinstance(body, dict) else {}
+
+        # Kriterien-Formen (analog CDA Raw/File: eine Route, die
+        # Middleware erkennt die Eingabe): sourceUrl, family+given+
+        # birthdate oder identifier(System/Wert).
+        provided = {
+            key for key in (
+                "patientId", "goldenId", "sourceUrl", "family", "given",
+                "birthdate", "identifier", "identifierSystem", "identifierValue",
+            ) if body.get(key)
+        }
+        criteria_forms = (
+            {"sourceUrl"},
+            {"family", "given", "birthdate"},
+            {"identifier"},
+            {"identifierSystem", "identifierValue"},
+        )
+        if provided in criteria_forms:
+            if provided == {"sourceUrl"}:
+                source_url = str(body["sourceUrl"]).strip()
+                if not source_url.lower().startswith("https://eid.echosos.com/"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="sourceUrl muss ein EchoSOS-Link (https://eid.echosos.com/…) sein",
+                    )
+                try:
+                    data = parse_echosos_data(source_url)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                logobject = to_poc_notfall_logobject(data)
+                if not all(data.get(field) for field in ("given", "family", "birth_date")):
+                    return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
+                return await _notfall_logobject_from_criteria(
+                    {
+                        "family": data["family"],
+                        "given": data["given"],
+                        "birthdate": data["birth_date"],
+                    },
+                    request, claims,
+                    logobject=logobject, qr_fallback=True,
+                    data=data, source_url=source_url,
+                )
+            if provided == {"identifierSystem", "identifierValue"}:
+                criteria = {
+                    "identifier": f"{str(body['identifierSystem']).strip()}|{str(body['identifierValue']).strip()}"
+                }
+            else:
+                criteria = {key: str(body[key]).strip() for key in provided}
+            return await _notfall_logobject_from_criteria(
+                criteria, request, claims, logobject=to_poc_notfall_logobject({}),
+            )
 
         def _valid_fhir_id(value):
             return (
@@ -1232,7 +1283,14 @@ async def echosos_poc_notfall_logobject(request: Request):
             )
 
         if (patient_id is None) == (golden_id is None):
-            raise HTTPException(status_code=400, detail="Genau eine Patient- oder Golden-ID angeben")
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Genau eine Eingabe angeben: patientId ODER goldenId ODER "
+                    "sourceUrl ODER family+given+birthdate ODER identifier "
+                    "(bzw. identifierSystem+identifierValue)"
+                ),
+            )
         if golden_id is not None:
             # MPI-only-Identität (kein klinischer Record): Akte kommt rein
             # aus den externen Quellen des föderierten Lesens.
@@ -1364,88 +1422,23 @@ async def _notfall_chart_response(logobject: dict, patient_id: str, request: Req
     return JSONResponse(enriched, headers=headers)
 
 
-@app.get("/echosos/poc-notfall-logobject")
-async def echosos_poc_notfall_logobject_get(request: Request):
-    """GET-Variante für API-Clients (Bruno via BridgeLink-Dispatcher).
+async def _notfall_logobject_from_criteria(
+    criteria: dict,
+    request: Request,
+    claims: dict,
+    *,
+    logobject: dict,
+    qr_fallback: bool = False,
+    data: dict | None = None,
+    source_url: str | None = None,
+):
+    """Identität via MPI klären und das Notfall-Logobject bauen.
 
-    Genau eine der drei Eingaben:
-    ``?source_url=<EchoSOS-Link>`` (QR-Inhalt),
-    ``?family=&given=&birthdate=`` oder
-    ``?identifier=System|Wert`` bzw. ``?identifier_system=&identifier_value=``
-    (umgeht die %7C-Encoding-Falle der Proxys). Identität läuft wie beim
-    POST ausschliesslich über den MPI; nur die QR-Variante fällt ohne
-    MPI-Treffer auf das reine QR-Logobject zurück.
+    ``criteria`` ist das $mdm-match-Kriterienset (family/given/birthdate
+    oder identifier). Nur der QR-Weg (``qr_fallback``) fällt ohne
+    MPI-Treffer auf das reine QR-Logobject zurück und startet bei
+    Mehrdeutigkeit den Review-Flow.
     """
-    claims = await _authorize_echosos_read(request)
-    params = request.query_params
-    fields = set(params)
-    source_url = params.get("source_url", "").strip()
-
-    # Kulanz: Wird der EchoSOS-Link unencodiert in die URL-Zeile gesetzt,
-    # zerlegen die '&' des Fragments ihn in viele Einzelparameter
-    # (source_url=...%23a%3DBHKL & b=1 & f=... & ...). Dann den
-    # Original-Link aus der rohen Query rekonstruieren.
-    raw_query = request.scope.get("query_string", b"").decode("latin-1")
-    if source_url and len(fields) > 1 and raw_query.startswith("source_url="):
-        candidate = unquote(raw_query[len("source_url="):])
-        if re.match(r"(?i)^https?%3a", candidate):
-            candidate = unquote(candidate)
-        if candidate.lower().startswith("https://eid.echosos.com/"):
-            source_url = candidate
-            fields = {"source_url"}
-
-    allowed = (
-        {"source_url"},
-        {"identifier"},
-        {"identifier_system", "identifier_value"},
-        {"family", "given", "birthdate"},
-    )
-    if fields not in allowed or any(
-        len(params.getlist(field)) != 1 or not params[field].strip() for field in fields
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Genau eine Eingabe angeben: source_url ODER "
-                "identifier=System|Wert (bzw. identifier_system + "
-                "identifier_value) ODER family + given + birthdate"
-            ),
-        )
-
-    qr_fallback = bool(source_url)
-    data = None
-    if source_url:
-        # Kulanz: doppelt encodierte Links (z. B. vor-encodierter Wert im
-        # Bruno-Params-Tab, der erneut encodiert wurde) einmal zusätzlich
-        # decodieren.
-        if re.match(r"(?i)^https?%3a", source_url):
-            source_url = unquote(source_url)
-        if not source_url.lower().startswith("https://eid.echosos.com/"):
-            raise HTTPException(
-                status_code=400,
-                detail="source_url muss ein EchoSOS-Link (https://eid.echosos.com/…) sein",
-            )
-        try:
-            data = parse_echosos_data(source_url)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        logobject = to_poc_notfall_logobject(data)
-        if not all(data.get(field) for field in ("given", "family", "birth_date")):
-            return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
-        criteria = {
-            "family": data["family"],
-            "given": data["given"],
-            "birthdate": data["birth_date"],
-        }
-    else:
-        logobject = to_poc_notfall_logobject({})
-        if fields == {"identifier_system", "identifier_value"}:
-            criteria = {
-                "identifier": f"{params['identifier_system'].strip()}|{params['identifier_value'].strip()}"
-            }
-        else:
-            criteria = {field: params[field].strip() for field in fields}
-
     try:
         results = await run_in_threadpool(federated_patient_search, criteria)
         clinical = None
@@ -1478,7 +1471,7 @@ async def echosos_poc_notfall_logobject_get(request: Request):
     except FhirMdmMatchConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (FhirMdmLookupError, requests.RequestException, TypeError, KeyError, AttributeError) as exc:
-        logger.warning("EchoSOS Notfall GET search failed: %s", type(exc).__name__)
+        logger.warning("EchoSOS Notfall criteria search failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="FHIR-Patientensuche nicht verfügbar") from exc
 
     if not results:
@@ -1494,8 +1487,6 @@ async def echosos_poc_notfall_logobject_get(request: Request):
     if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
         raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
     return await _notfall_chart_response(logobject, patient_id, request)
-
-
 @app.post("/echosos/import")
 async def echosos_import_proxy(request: Request):
     logger.warning("Disabled EchoSOS clinical import requested (/echosos/import)")

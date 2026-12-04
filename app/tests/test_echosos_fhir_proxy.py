@@ -245,7 +245,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertNotIn("X-MDM-Sources", response.headers)
         self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
 
-    def test_poc_get_demographics_resolves_via_mpi_and_loads_chart(self):
+    def test_poc_post_demographics_resolves_via_mpi_and_loads_chart(self):
         results = [{
             "goldenId": "g1", "grade": "certain", "name": "Eva Beispiel",
             "identifiers": [], "sources": [],
@@ -264,10 +264,10 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             patch("main._extend_chart_with_federation",
                   return_value=[{"key": "vacd", "status": "ok", "resourceCount": 2}]),
         ):
-            response = self.client.get(
+            response = self.client.post(
                 "/echosos/poc-notfall-logobject",
-                params={"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"},
-                headers=self.headers,
+                json={"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"},
+                headers={**self.headers, "Content-Type": "application/json"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["X-MDM-Sources"], "intern=ok, vacd=ok(2)")
@@ -276,60 +276,44 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             {"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"}
         )
 
-    def test_poc_get_identifier_pair_and_404_without_hit(self):
+    def test_poc_post_identifier_pair_and_404_without_hit(self):
         with (
             patch("main.authorize_echosos"),
             patch("main.federated_patient_search", return_value=[]) as search,
         ):
-            response = self.client.get(
+            response = self.client.post(
                 "/echosos/poc-notfall-logobject",
-                params={"identifier_system": "urn:oid:1.2", "identifier_value": "X1"},
-                headers=self.headers,
+                json={"identifierSystem": "urn:oid:1.2", "identifierValue": "X1"},
+                headers={**self.headers, "Content-Type": "application/json"},
             )
         self.assertEqual(response.status_code, 404)
         search.assert_called_once_with({"identifier": "urn:oid:1.2|X1"})
 
-    def test_poc_get_source_url_falls_back_to_qr_logobject(self):
+
+    def test_poc_post_source_url_json_falls_back_to_qr_logobject(self):
         with (
             patch("main.authorize_echosos"),
             patch("main.federated_patient_search", return_value=[]),
         ):
-            response = self.client.get(
+            response = self.client.post(
                 "/echosos/poc-notfall-logobject",
-                params={"source_url": "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"},
-                headers=self.headers,
+                json={"sourceUrl": "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"},
+                headers={**self.headers, "Content-Type": "application/json"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
 
-    def test_poc_get_rejects_mixed_or_missing_criteria(self):
+    def test_poc_post_rejects_mixed_or_missing_criteria(self):
         with patch("main.authorize_echosos"):
-            for params in ({}, {"family": "x"}, {"identifier": "a|b", "family": "x"}):
-                response = self.client.get(
-                    "/echosos/poc-notfall-logobject", params=params, headers=self.headers,
+            for body in ({}, {"family": "x"}, {"identifier": "a|b", "family": "x"}):
+                response = self.client.post(
+                    "/echosos/poc-notfall-logobject", json=body,
+                    headers={**self.headers, "Content-Type": "application/json"},
                 )
                 self.assertEqual(response.status_code, 400)
 
-    def test_poc_get_reconstructs_unencoded_echosos_link(self):
-        # Roher Link in der URL-Zeile: die '&' des Fragments zerlegen ihn
-        # in viele Parameter; der Original-Link wird aus der rohen Query
-        # rekonstruiert.
-        broken = (
-            "/echosos/poc-notfall-logobject?source_url="
-            "https%3A%2F%2Feid.echosos.com%2F%23a%3DBHKL"
-            "&b=1&f=Eva%2520&g=fGBP&l=Beispiel%2520&o=0"
-        )
-        with (
-            patch("main.authorize_echosos"),
-            patch("main.federated_patient_search", return_value=[]),
-        ):
-            response = self.client.get(broken, headers=self.headers)
-        self.assertEqual(response.status_code, 200)
-        personal = response.json()["personal"]
-        self.assertEqual(personal["firstName"], "Eva")
-        self.assertEqual(personal["lastName"], "Beispiel")
 
-    def test_poc_get_ambiguous_mpi_returns_409(self):
+    def test_poc_post_ambiguous_mpi_returns_409(self):
         results = [
             {"goldenId": g, "grade": "possible", "name": "Eva", "identifiers": [], "sources": []}
             for g in ("g1", "g2")
@@ -338,9 +322,10 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             patch("main.authorize_echosos"),
             patch("main.federated_patient_search", return_value=results),
         ):
-            response = self.client.get(
+            response = self.client.post(
                 "/echosos/poc-notfall-logobject",
-                params={"identifier": "urn:oid:1.2|X1"}, headers=self.headers,
+                json={"identifier": "urn:oid:1.2|X1"},
+                headers={**self.headers, "Content-Type": "application/json"},
             )
         self.assertEqual(response.status_code, 409)
 
