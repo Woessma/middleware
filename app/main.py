@@ -109,7 +109,6 @@ from services.echosos_service import (
     to_poc_notfall_logobject,
     enrich_poc_notfall_logobject,
     EchoSosPatientMatchConflictError,
-    _patient_search,
 )
 from services.echosos_review_service import (
     authorize_echosos, confirm_patient_review, review_echosos, start_patient_review,
@@ -1299,9 +1298,32 @@ async def echosos_poc_notfall_logobject(request: Request):
         else:
             if not all(data.get(field) for field in ("given", "family", "birth_date")):
                 return logobject
+            # Identitätsklärung läuft ausschliesslich über den MPI; die
+            # Server liefern danach nur noch die klinischen Daten.
             try:
                 try:
-                    patient = await run_in_threadpool(_patient_search, data, False)
+                    results = await run_in_threadpool(
+                        federated_patient_search,
+                        {
+                            "family": data["family"],
+                            "given": data["given"],
+                            "birthdate": data["birth_date"],
+                        },
+                    )
+                    clinical = None
+                    if len(results) > 1:
+                        raise EchoSosPatientMatchConflictError(
+                            "MPI-Suche mit Name und Geburtsdatum ist nicht eindeutig"
+                        )
+                    if results:
+                        try:
+                            clinical = await run_in_threadpool(
+                                find_clinical_by_identity,
+                                "Patient",
+                                results[0]["identifiers"],
+                            )
+                        except FhirResourceMatchConflictError as exc:
+                            raise EchoSosPatientMatchConflictError(str(exc)) from exc
                 except EchoSosPatientMatchConflictError:
                     review = await run_in_threadpool(start_patient_review, data, url, claims, purpose="notfall")
                     return JSONResponse(review, status_code=409, headers={"Cache-Control": "no-store"})
@@ -1311,13 +1333,14 @@ async def echosos_poc_notfall_logobject(request: Request):
                 logger.warning("EchoSOS Notfall patient search failed: %s", type(exc).__name__)
                 raise HTTPException(status_code=502, detail="FHIR-Patientensuche nicht verfügbar") from exc
 
-            if patient is None:
-                # Kein interner Patient: über den MPI prüfen, ob externe
-                # Quellen die Person kennen — deren Daten ergänzen das
-                # QR-basierte Logobject (QR-Felder behalten Vorrang).
-                # Ohne MPI-Treffer bleibt das POC-JSON rein aus QR-Daten.
-                return await _external_only_logobject_or_fallback(logobject, data)
-            patient_id = patient.get("id")
+            if not results:
+                # Keine MPI-Identität: POC-JSON rein aus den QR-Daten.
+                return logobject
+            if clinical is None:
+                # Identität nur in externen Quellen bekannt: deren Daten
+                # ergänzen das QR-Logobject (QR-Felder behalten Vorrang).
+                return await _external_only_logobject(logobject, results[0]["goldenId"])
+            patient_id = clinical.get("id")
             if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
                 raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
 
@@ -1664,33 +1687,14 @@ def _mdm_sources_header(summary: list[dict]) -> str:
     return ", ".join(parts)
 
 
-async def _external_only_logobject_or_fallback(logobject: dict, data: dict):
-    """QR-Logobject mit externen MDM-Quellen anreichern (best effort).
+async def _external_only_logobject(logobject: dict, golden_id: str):
+    """QR-Logobject mit den externen MDM-Quellen anreichern (best effort).
 
-    Findet der MPI genau eine Identität mit bekannten externen Quellen,
-    werden deren klinische Daten ergänzt (QR-Felder behalten Vorrang,
-    ``enrich`` füllt nur leere Felder). Mehrdeutige MPI-Treffer oder
-    Fehler degradieren zum reinen QR-Logobject.
+    Für MPI-Identitäten ohne klinischen Record: klinische Daten kommen
+    rein aus den externen Quellen; QR-Felder behalten Vorrang (``enrich``
+    füllt nur leere Felder). Fehler degradieren zum reinen QR-Logobject.
     """
     try:
-        results = await run_in_threadpool(
-            federated_patient_search,
-            {
-                "family": data["family"],
-                "given": data["given"],
-                "birthdate": data["birth_date"],
-            },
-        )
-        externally_known = [
-            result for result in results
-            if any(
-                source["known"] and source["key"] != "intern"
-                for source in result["sources"]
-            )
-        ]
-        if len(externally_known) != 1:
-            return logobject
-        golden_id = externally_known[0]["goldenId"]
         external_keys = [
             source["key"] for source in mdm_sources() if source["key"] != "intern"
         ]

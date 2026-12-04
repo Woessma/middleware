@@ -216,8 +216,8 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main._patient_search", return_value=None),
             patch("main.federated_patient_search", return_value=results),
+            patch("main.find_clinical_by_identity", return_value=None),
             patch("main.federated_patient_everything", return_value=payload),
         ):
             response = self.client.post(
@@ -235,7 +235,6 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         url = "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"
         with (
             patch("main.authorize_echosos"),
-            patch("main._patient_search", return_value=None),
             patch("main.federated_patient_search", return_value=[]),
         ):
             response = self.client.post(
@@ -255,7 +254,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
     def test_poc_notfall_rejects_unauthorized_requests_before_searching(self):
         with (
             patch("main.authorize_echosos", side_effect=PmlcAuthError(401, "denied")),
-            patch("main._patient_search") as patient_search,
+            patch("main.federated_patient_search") as patient_search,
         ):
             response = self.client.post(
                 "/echosos/poc-notfall-logobject",
@@ -265,7 +264,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         patient_search.assert_not_called()
 
-    @patch("main._patient_search")
+    @patch("main.federated_patient_search")
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)
     def test_poc_notfall_logobject_is_created_from_selected_fhir_patient(
         self, everything, patient_search,
@@ -353,7 +352,11 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         ]}
         with (
             patch("main.authorize_echosos", return_value={"iss": "issuer", "sub": "reviewer", "azp": "client"}),
-            patch("main._patient_search", side_effect=EchoSosPatientMatchConflictError("ambiguous")),
+            patch("main.federated_patient_search", return_value=[
+                {"goldenId": g, "grade": "possible", "name": "Eva Beispiel",
+                 "identifiers": [], "sources": []}
+                for g in ("g1", "g2")
+            ]),
             patch("services.echosos_review_service._candidates", return_value=candidates),
             patch("main._load_echosos_mdm_chart", return_value=chart) as mdm_lookup,
             patch("main.requests.post") as post,
@@ -388,7 +391,7 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             post.assert_not_called()
             put.assert_not_called()
 
-    @patch("main._patient_search", return_value=None)
+    @patch("main.federated_patient_search", return_value=[])
     def test_poc_notfall_logobject_endpoint_returns_target_json_without_fhir_match(
         self, _patient_search,
     ):
@@ -424,15 +427,11 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(data["personal"]["firstName"], "Eva")
         self.assertEqual(data["emergencyContacts"][0]["lastName"], "Beispiel")
         self.assertIsNone(data["personal"]["sex"])
-        # Seit dem MPI-Fallback ist genau ein lesender $mdm-match-POST
-        # erlaubt; geschrieben wird weiterhin nichts.
-        self.assertTrue(all(
-            "$mdm-match" in call.args[0] for call in post.call_args_list
-        ))
+        post.assert_not_called()
         put.assert_not_called()
 
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)
-    @patch("main._patient_search")
+    @patch("main.federated_patient_search")
     def test_poc_notfall_logobject_endpoint_enriches_from_fhir(
         self, patient_search, everything,
     ):
@@ -442,7 +441,11 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             "id": "p1",
             "gender": "female",
         }
-        patient_search.return_value = patient
+        patient_search.return_value = [{
+            "goldenId": "g1", "grade": "certain", "name": "Eva Beispiel",
+            "identifiers": [], "sources": [],
+        }]
+        self.enterContext(patch("main.find_clinical_by_identity", return_value=patient))
         everything.return_value = Mock(
             status_code=200,
             body=json.dumps({
