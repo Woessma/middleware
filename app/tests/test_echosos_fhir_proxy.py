@@ -245,6 +245,86 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertNotIn("X-MDM-Sources", response.headers)
         self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
 
+    def test_poc_get_demographics_resolves_via_mpi_and_loads_chart(self):
+        results = [{
+            "goldenId": "g1", "grade": "certain", "name": "Eva Beispiel",
+            "identifiers": [], "sources": [],
+        }]
+        clinical = {"resourceType": "Patient", "id": "p1"}
+        chart = {"resourceType": "Bundle", "type": "searchset", "entry": [
+            {"resource": {"resourceType": "Patient", "id": "p1",
+                          "name": [{"family": "Beispiel", "given": ["Eva"]}],
+                          "birthDate": "1980-01-02", "gender": "female"}},
+        ]}
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=results) as search,
+            patch("main.find_clinical_by_identity", return_value=clinical),
+            patch("main._load_echosos_mdm_chart", return_value=chart),
+            patch("main._extend_chart_with_federation",
+                  return_value=[{"key": "vacd", "status": "ok", "resourceCount": 2}]),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-logobject",
+                params={"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["X-MDM-Sources"], "intern=ok, vacd=ok(2)")
+        self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
+        search.assert_called_once_with(
+            {"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"}
+        )
+
+    def test_poc_get_identifier_pair_and_404_without_hit(self):
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=[]) as search,
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-logobject",
+                params={"identifier_system": "urn:oid:1.2", "identifier_value": "X1"},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 404)
+        search.assert_called_once_with({"identifier": "urn:oid:1.2|X1"})
+
+    def test_poc_get_source_url_falls_back_to_qr_logobject(self):
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=[]),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-logobject",
+                params={"source_url": "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
+
+    def test_poc_get_rejects_mixed_or_missing_criteria(self):
+        with patch("main.authorize_echosos"):
+            for params in ({}, {"family": "x"}, {"identifier": "a|b", "family": "x"}):
+                response = self.client.get(
+                    "/echosos/poc-notfall-logobject", params=params, headers=self.headers,
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_poc_get_ambiguous_mpi_returns_409(self):
+        results = [
+            {"goldenId": g, "grade": "possible", "name": "Eva", "identifiers": [], "sources": []}
+            for g in ("g1", "g2")
+        ]
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=results),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-logobject",
+                params={"identifier": "urn:oid:1.2|X1"}, headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 409)
+
 
 
 

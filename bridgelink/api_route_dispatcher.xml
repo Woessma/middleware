@@ -795,6 +795,159 @@ return (
       <waitForPrevious>true</waitForPrevious>
     </connector>
     <connector version="26.3.1">
+      <metaDataId>5</metaDataId>
+      <name>11 Notfall Logobject</name>
+      <properties class="com.mirth.connect.connectors.http.HttpDispatcherProperties" version="26.3.1">
+        <pluginProperties/>
+        <destinationConnectorProperties version="26.3.1">
+          <queueEnabled>false</queueEnabled>
+          <sendFirst>false</sendFirst>
+          <retryIntervalMillis>10000</retryIntervalMillis>
+          <regenerateTemplate>false</regenerateTemplate>
+          <retryCount>0</retryCount>
+          <rotate>false</rotate>
+          <includeFilterTransformer>false</includeFilterTransformer>
+          <threadCount>1</threadCount>
+          <threadAssignmentVariable></threadAssignmentVariable>
+          <validateResponse>false</validateResponse>
+          <resourceIds class="linked-hash-map">
+            <entry>
+              <string>Default Resource</string>
+              <string>[Default Resource]</string>
+            </entry>
+          </resourceIds>
+          <queueBufferSize>1000</queueBufferSize>
+          <reattachAttachments>true</reattachAttachments>
+        </destinationConnectorProperties>
+        <host>${targetUrl}</host>
+        <useProxyServer>false</useProxyServer>
+        <proxyAddress></proxyAddress>
+        <proxyPort></proxyPort>
+        <method>get</method>
+        <headers class="linked-hash-map">
+          <entry>
+            <string>Accept</string>
+            <list>
+              <string>application/json</string>
+            </list>
+          </entry>
+          <entry>
+            <string>Authorization</string>
+            <list>
+              <string>${middlewareAuthorization}</string>
+            </list>
+          </entry>
+        </headers>
+        <parameters class="linked-hash-map"/>
+        <useHeadersVariable>false</useHeadersVariable>
+        <headersVariable></headersVariable>
+        <useParametersVariable>false</useParametersVariable>
+        <parametersVariable></parametersVariable>
+        <responseXmlBody>false</responseXmlBody>
+        <responseParseMultipart>true</responseParseMultipart>
+        <responseIncludeMetadata>false</responseIncludeMetadata>
+        <responseBinaryMimeTypes>application/.*(?&lt;!json|xml)$|image/.*|video/.*|audio/.*</responseBinaryMimeTypes>
+        <responseBinaryMimeTypesRegex>true</responseBinaryMimeTypesRegex>
+        <multipart>false</multipart>
+        <useAuthentication>false</useAuthentication>
+        <authenticationType>Basic</authenticationType>
+        <usePreemptiveAuthentication>false</usePreemptiveAuthentication>
+        <username></username>
+        <password></password>
+        <content></content>
+        <contentType>text/plain</contentType>
+        <dataTypeBinary>false</dataTypeBinary>
+        <charset>UTF-8</charset>
+        <socketTimeout>30000</socketTimeout>
+      </properties>
+      <transformer version="26.3.1">
+        <elements/>
+        <inboundTemplate encoding="base64"></inboundTemplate>
+        <outboundTemplate encoding="base64"></outboundTemplate>
+        <inboundDataType>RAW</inboundDataType>
+        <outboundDataType>RAW</outboundDataType>
+        <inboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.3.1">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.3.1">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </inboundProperties>
+        <outboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.3.1">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.3.1">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </outboundProperties>
+      </transformer>
+      <responseTransformer version="26.3.1">
+        <elements>
+          <com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="26.3.1">
+            <sequenceNumber>0</sequenceNumber>
+            <enabled>true</enabled>
+            <script>var body = response.getMessage();
+var statusLine = connectorMap.get(&apos;responseStatusLine&apos;);
+
+var match = /^HTTP\/\S+\s+([0-9]{3})\b/.exec(
+    String(statusLine || &apos;&apos;)
+);
+
+/*
+ * Status und Body unveraendert an den Client durchreichen (auch 4xx,
+ * z. B. 404 kein MPI-Treffer oder 409 mehrdeutig) ueber den
+ * generischen Middleware-Zweig von 99 Response.
+ */
+channelMap.put(&apos;middlewareResponse&apos;, body == null ? &apos;&apos; : String(body));
+channelMap.put(
+    &apos;middlewareStatusCode&apos;,
+    match == null ? &apos;502&apos; : match[1]
+);</script>
+          </com.mirth.connect.plugins.javascriptstep.JavaScriptStep>
+        </elements>
+        <inboundTemplate encoding="base64"></inboundTemplate>
+        <outboundTemplate encoding="base64"></outboundTemplate>
+        <inboundDataType>RAW</inboundDataType>
+        <outboundDataType>RAW</outboundDataType>
+        <inboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.3.1">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.3.1">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </inboundProperties>
+        <outboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.3.1">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.3.1">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </outboundProperties>
+      </responseTransformer>
+      <filter version="26.3.1">
+        <elements>
+          <com.mirth.connect.plugins.javascriptrule.JavaScriptRule version="26.3.1">
+            <sequenceNumber>0</sequenceNumber>
+            <enabled>true</enabled>
+            <script>var path =
+    String(sourceMap.get(&apos;uri&apos;) || &apos;&apos;)
+    .split(&apos;?&apos;)[0]
+    .toLowerCase();
+
+var method =
+    String(sourceMap.get(&apos;method&apos;) || &apos;&apos;)
+    .toUpperCase();
+
+return (
+    method === &apos;GET&apos; &amp;&amp;
+    path === &apos;/v1/echosos/notfall-logobject&apos; &amp;&amp;
+    String(channelMap.get(&apos;gatewayError&apos;) || &apos;&apos;) === &apos;&apos;
+);</script>
+          </com.mirth.connect.plugins.javascriptrule.JavaScriptRule>
+        </elements>
+      </filter>
+      <transportName>HTTP Sender</transportName>
+      <mode>DESTINATION</mode>
+      <enabled>true</enabled>
+      <waitForPrevious>true</waitForPrevious>
+    </connector>
+    <connector version="26.3.1">
       <metaDataId>3</metaDataId>
       <name>99 Response</name>
       <properties class="com.mirth.connect.connectors.js.JavaScriptDispatcherProperties" version="26.3.1">
@@ -1068,9 +1221,9 @@ return;</undeployScript>
       <codeTemplateLibrary version="26.3.1">
         <id>9f793691-429e-4e16-b25e-eaa4de70841d</id>
         <name>OL_CORE</name>
-        <revision>5</revision>
+        <revision>6</revision>
         <lastModified>
-          <time>1794212292947</time>
+          <time>1796285381974</time>
           <timezone>UTC</timezone>
         </lastModified>
         <description>OmniLink HTTP helpers, version 1. No JWT validation, routing or clinical processing. Explicit arguments; no globalMap or payload logging.</description>
@@ -1188,9 +1341,9 @@ return;</undeployScript>
       <codeTemplateLibrary version="26.3.1">
         <id>6863fe91-ea93-41d4-8e15-01dba70ccf39</id>
         <name>OL_ROUTING</name>
-        <revision>1</revision>
+        <revision>2</revision>
         <lastModified>
-          <time>1793787161582</time>
+          <time>1796285381989</time>
           <timezone>UTC</timezone>
         </lastModified>
         <description>OmniLink dispatcher routing, version 1. Requires OL_CORE. Preserves existing destinations, query rules and CDA encoding heuristic. No HTTP calls or JWT validation.</description>
@@ -1395,6 +1548,14 @@ return;</undeployScript>
             logMessage: &apos;EchoSOS&apos;
         },
         {
+            id: &apos;echosos.notfall&apos;, method: &apos;GET&apos;,
+            path: &apos;/v1/echosos/notfall-logobject&apos;,
+            middlewarePath: &apos;/echosos/poc-notfall-logobject&apos;,
+            forwardQuery: true,
+            responseTarget: &apos;none&apos;, emptyBody: true,
+            logMessage: &apos;EchoSOS Notfall-Logobject (GET)&apos;
+        },
+        {
             id: &apos;epic.jwks&apos;, method: &apos;GET&apos;,
             path: &apos;/v1/.well-known/jwks.json&apos;,
             middlewarePath: &apos;/.well-known/jwks.json&apos;,
@@ -1418,9 +1579,9 @@ return;</undeployScript>
       <codeTemplateLibrary version="26.3.1">
         <id>086028ba-0172-47a6-81fe-ce80e5d75cbd</id>
         <name>OmniLink JWT Authentication</name>
-        <revision>6</revision>
+        <revision>7</revision>
         <lastModified>
-          <time>1793343969025</time>
+          <time>1796285381984</time>
           <timezone>UTC</timezone>
         </lastModified>
         <description>Check JWT</description>
@@ -1431,6 +1592,7 @@ return;</undeployScript>
           <string>7f504049-ae1e-4586-ae43-359fa7878099</string>
           <string>7f602d62-3a53-4155-9a6e-5f9d13e5f6f2</string>
           <string>88a64cf9-7773-4858-8629-4f9432830212</string>
+          <string>a0dd0632-e972-44ce-8a96-3c74e2551bcc</string>
           <string>a4e0b6a3-4584-4c3d-ab07-8d4c469999ff</string>
           <string>b239f817-6f13-4171-a4c8-03103e6f5bde</string>
         </enabledChannelIds>

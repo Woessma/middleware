@@ -175,3 +175,31 @@ curl -X POST "http://10.20.30.212:8091/fhir/\$mdm-match" \
   verwenden, stattdessen Review-Entscheid oder gezieltes DELETE).
 - `$mdm-match` auf dem klinischen Server antwortet absichtlich mit
   HTTP 400 (MDM dort deaktiviert).
+
+## 8) Notfall-Logobject per GET (Bruno via api.omnilink.ch)
+
+`GET https://api.omnilink.ch/v1/echosos/notfall-logobject` (BridgeLink-
+Dispatcher-Route `echosos.notfall`, Keycloak-Bearer erforderlich) liefert
+das POC_Notfall_Logobject. Identität läuft ausschliesslich über den MPI;
+die Akte wird föderiert aggregiert (Quellenübersicht im Antwort-Header
+`X-MDM-Sources`). Genau **eine** der drei Eingaben:
+
+```bash
+# a) QR-Inhalt (EchoSOS-Link); ohne MPI-Treffer kommt das reine QR-JSON
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://api.omnilink.ch/v1/echosos/notfall-logobject?source_url=https%3A%2F%2Feid.echosos.com%2F%23..."
+
+# b) Nachname, Vorname, Geburtsdatum
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://api.omnilink.ch/v1/echosos/notfall-logobject?family=Mychart&given=Theodore&birthdate=1948-07-07"
+
+# c) Identifier als URI + Wert (getrennt — umgeht die %7C-Falle)
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://api.omnilink.ch/v1/echosos/notfall-logobject?identifier_system=urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100&identifier_value=FHRCRG935DXX5JK"
+```
+
+Antworten: `200` Logobject (+`X-MDM-Sources`), `404` kein MPI-Treffer
+(nur b/c — Variante a fällt auf das QR-JSON zurück), `409` mehrdeutig
+(bei a mit Review-Payload wie im POST-Flow), `400` Kriterienfehler.
+Alternativ direkt an die Middleware:
+`GET https://middleware.local.omnilink.ch/echosos/poc-notfall-logobject`.

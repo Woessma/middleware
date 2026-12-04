@@ -1343,6 +1343,11 @@ async def echosos_poc_notfall_logobject(request: Request):
             if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
                 raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
 
+    return await _notfall_chart_response(logobject, patient_id, request)
+
+
+async def _notfall_chart_response(logobject: dict, patient_id: str, request: Request):
+    """Interne Akte laden, föderiert ergänzen und als Logobject liefern."""
     bundle = await _load_echosos_mdm_chart(patient_id, request)
     federation_summary = await _extend_chart_with_federation(bundle)
     try:
@@ -1357,6 +1362,114 @@ async def echosos_poc_notfall_logobject(request: Request):
             [{"key": "intern", "status": "ok"}, *federation_summary]
         )
     return JSONResponse(enriched, headers=headers)
+
+
+@app.get("/echosos/poc-notfall-logobject")
+async def echosos_poc_notfall_logobject_get(request: Request):
+    """GET-Variante für API-Clients (Bruno via BridgeLink-Dispatcher).
+
+    Genau eine der drei Eingaben:
+    ``?source_url=<EchoSOS-Link>`` (QR-Inhalt),
+    ``?family=&given=&birthdate=`` oder
+    ``?identifier=System|Wert`` bzw. ``?identifier_system=&identifier_value=``
+    (umgeht die %7C-Encoding-Falle der Proxys). Identität läuft wie beim
+    POST ausschliesslich über den MPI; nur die QR-Variante fällt ohne
+    MPI-Treffer auf das reine QR-Logobject zurück.
+    """
+    claims = await _authorize_echosos_read(request)
+    params = request.query_params
+    fields = set(params)
+    allowed = (
+        {"source_url"},
+        {"identifier"},
+        {"identifier_system", "identifier_value"},
+        {"family", "given", "birthdate"},
+    )
+    if fields not in allowed or any(
+        len(params.getlist(field)) != 1 or not params[field].strip() for field in fields
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Genau eine Eingabe angeben: source_url ODER "
+                "identifier=System|Wert (bzw. identifier_system + "
+                "identifier_value) ODER family + given + birthdate"
+            ),
+        )
+
+    source_url = params.get("source_url", "").strip()
+    qr_fallback = bool(source_url)
+    data = None
+    if source_url:
+        try:
+            data = parse_echosos_data(source_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logobject = to_poc_notfall_logobject(data)
+        if not all(data.get(field) for field in ("given", "family", "birth_date")):
+            return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
+        criteria = {
+            "family": data["family"],
+            "given": data["given"],
+            "birthdate": data["birth_date"],
+        }
+    else:
+        logobject = to_poc_notfall_logobject({})
+        if fields == {"identifier_system", "identifier_value"}:
+            criteria = {
+                "identifier": f"{params['identifier_system'].strip()}|{params['identifier_value'].strip()}"
+            }
+        else:
+            criteria = {field: params[field].strip() for field in fields}
+
+    try:
+        results = await run_in_threadpool(federated_patient_search, criteria)
+        clinical = None
+        if len(results) > 1:
+            if qr_fallback:
+                review = await run_in_threadpool(
+                    start_patient_review, data, source_url, claims, purpose="notfall"
+                )
+                return JSONResponse(review, status_code=409, headers={"Cache-Control": "no-store"})
+            raise HTTPException(
+                status_code=409,
+                detail="MPI-Suche ist nicht eindeutig; bitte Suche verfeinern.",
+            )
+        if results:
+            try:
+                clinical = await run_in_threadpool(
+                    find_clinical_by_identity, "Patient", results[0]["identifiers"]
+                )
+            except FhirResourceMatchConflictError as exc:
+                if qr_fallback:
+                    review = await run_in_threadpool(
+                        start_patient_review, data, source_url, claims, purpose="notfall"
+                    )
+                    return JSONResponse(review, status_code=409, headers={"Cache-Control": "no-store"})
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FhirMdmMatchConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (FhirMdmLookupError, requests.RequestException, TypeError, KeyError, AttributeError) as exc:
+        logger.warning("EchoSOS Notfall GET search failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="FHIR-Patientensuche nicht verfügbar") from exc
+
+    if not results:
+        if qr_fallback:
+            return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
+        raise HTTPException(status_code=404, detail="Kein Patient im MPI gefunden.")
+    if clinical is None:
+        result = await _external_only_logobject(logobject, results[0]["goldenId"])
+        if isinstance(result, dict):
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        return result
+    patient_id = clinical.get("id")
+    if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
+        raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
+    return await _notfall_chart_response(logobject, patient_id, request)
 
 
 @app.post("/echosos/import")
