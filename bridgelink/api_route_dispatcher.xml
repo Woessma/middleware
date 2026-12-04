@@ -729,25 +729,27 @@ return (
             <sequenceNumber>0</sequenceNumber>
             <enabled>true</enabled>
             <script>var body = response.getMessage();
-var statusLine = connectorMap.get(&apos;responseStatusLine&apos;);
 
 if (body == null) {
     throw new Error(&apos;Epic JWKS: response body is missing&apos;);
 }
 
-var match = /^HTTP\/\S+\s+([0-9]{3})\b/.exec(
-    String(statusLine || &apos;&apos;)
-);
+/*
+ * Der HTTP Sender liefert den Status als responseStatusCode in der
+ * Connector Map; responseStatusLine ist dort immer null.
+ */
+var rawStatus = connectorMap.get(&apos;responseStatusCode&apos;);
+var statusText = rawStatus == null ? &apos;&apos; : String(rawStatus);
 
-if (match == null) {
+if (!/^[0-9]{3}$/.test(statusText)) {
     throw new Error(
-        &apos;Epic JWKS: cannot read HTTP status; responseStatusLine=&apos; +
-        statusLine
+        &apos;Epic JWKS: cannot read HTTP status; responseStatusCode=&apos; +
+        rawStatus
     );
 }
 
 channelMap.put(&apos;epicJwksResponse&apos;, String(body));
-channelMap.put(&apos;epicJwksStatusCode&apos;, match[1]);</script>
+channelMap.put(&apos;epicJwksStatusCode&apos;, statusText);</script>
           </com.mirth.connect.plugins.javascriptstep.JavaScriptStep>
         </elements>
         <inboundTemplate encoding="base64"></inboundTemplate>
@@ -885,21 +887,21 @@ return (
             <sequenceNumber>0</sequenceNumber>
             <enabled>true</enabled>
             <script>var body = response.getMessage();
-var statusLine = connectorMap.get(&apos;responseStatusLine&apos;);
-
-var match = /^HTTP\/\S+\s+([0-9]{3})\b/.exec(
-    String(statusLine || &apos;&apos;)
-);
 
 /*
  * Status und Body unveraendert an den Client durchreichen (auch 4xx,
  * z. B. 404 kein MPI-Treffer oder 409 mehrdeutig) ueber den
- * generischen Middleware-Zweig von 99 Response.
+ * generischen Middleware-Zweig von 99 Response. Der HTTP Sender legt
+ * den Status als responseStatusCode in die Connector Map
+ * (responseStatusLine ist dort immer null).
  */
+var rawStatus = connectorMap.get(&apos;responseStatusCode&apos;);
+var statusText = rawStatus == null ? &apos;&apos; : String(rawStatus);
+
 channelMap.put(&apos;middlewareResponse&apos;, body == null ? &apos;&apos; : String(body));
 channelMap.put(
     &apos;middlewareStatusCode&apos;,
-    match == null ? &apos;502&apos; : match[1]
+    /^[0-9]{3}$/.test(statusText) ? statusText : &apos;502&apos;
 );</script>
           </com.mirth.connect.plugins.javascriptstep.JavaScriptStep>
         </elements>
