@@ -1,3 +1,5 @@
+import base64
+import binascii
 import copy
 import hashlib
 import html
@@ -27,6 +29,31 @@ from terminology.echosos import (
 )
 
 ECHOSOS_HOST = "eid.echosos.com"
+
+_BINARY_MAGIC_PREFIXES = (b"\x89PNG", b"\xff\xd8\xff", b"PK", b"%PDF")
+
+
+def _maybe_decode_base64_payload(raw_bytes):
+    """Base64-kodierte Binärdaten transparent dekodieren.
+
+    Gateways wie der BridgeLink-Dispatcher lesen Bilder/PKPass binär ein
+    und reichen sie als Base64-Text weiter. Wenn der Body wie Base64
+    aussieht und das Dekodat eine bekannte Binärsignatur (PNG, JPEG,
+    ZIP/PKPass, PDF) oder einen Link trägt, wird dekodiert — sonst
+    bleiben die Bytes unverändert.
+    """
+    stripped = bytes(raw_bytes or b"").strip()
+    if len(stripped) < 16 or not re.fullmatch(rb"[A-Za-z0-9+/\s]+={0,2}", stripped):
+        return raw_bytes
+    try:
+        decoded = base64.b64decode(stripped, validate=True)
+    except (binascii.Error, ValueError):
+        return raw_bytes
+    if decoded.startswith(_BINARY_MAGIC_PREFIXES) or decoded.lstrip().startswith(
+        (b"http://", b"https://")
+    ):
+        return decoded
+    return raw_bytes
 ECHOSOS_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos"
 ECHOSOS_ALLERGY_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos-allergy"
 ECHOSOS_CONDITION_IDENTIFIER_SYSTEM = "https://fhir.omnilink.ch/fhir/NamingSystem/echosos-condition"
@@ -113,6 +140,7 @@ def _barcode_from_pkpass(raw_bytes):
 
 
 def extract_echosos_url(raw_bytes, content_type=None):
+    raw_bytes = _maybe_decode_base64_payload(raw_bytes)
     if raw_bytes[:2] == b"PK" or content_type == "application/vnd.apple.pkpass":
         value = _barcode_from_pkpass(raw_bytes)
     elif raw_bytes.lstrip().startswith((b"http://", b"https://")):

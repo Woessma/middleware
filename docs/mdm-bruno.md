@@ -206,3 +206,13 @@ Der verwendete Keycloak-Client muss in
 `app-omnilink-cardtest,api-mwo01`).
 Alternativ direkt an die Middleware:
 `GET https://middleware.local.omnilink.ch/echosos/poc-notfall-logobject`.
+
+### QR-Bild/PKPass als Datei (POST)
+
+`POST https://api.omnilink.ch/v1/echosos/notfall-logobject` nimmt die
+Datei direkt entgegen. In Bruno Body-Typ **File/Binary** wählen (NICHT
+Multipart Form — der Multipart-Umschlag übersteht den Gateway-Transit
+nicht) und als Content-Type `image/png` bzw.
+`application/vnd.apple.pkpass` setzen. Der Dispatcher liest Binärdaten
+als Base64 ein; die Middleware dekodiert das transparent. Antwort und
+Fehlerfälle wie beim GET (409 mit Review-Payload bei Mehrdeutigkeit).

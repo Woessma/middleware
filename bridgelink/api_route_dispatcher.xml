@@ -1289,6 +1289,10 @@ return;</undeployScript>
         ).toLowerCase(),
         query: queryIndex &gt;= 0 ? uri.substring(queryIndex) : &apos;&apos;,
         body: String(rawBody),
+        contentType: olCoreGetHeader(
+            source.get(&apos;headers&apos;),
+            &apos;Content-Type&apos;
+        ),
         authorization: olCoreGetHeader(
             source.get(&apos;headers&apos;),
             &apos;Authorization&apos;
@@ -1373,6 +1377,10 @@ return;</undeployScript>
               <code>function olRouteApply(request, target, middlewareBaseUrl, log) {
     target.put(&apos;middlewareAuthorization&apos;, request.authorization);
     target.put(&apos;requestBody&apos;, request.body);
+    target.put(
+        &apos;requestContentType&apos;,
+        String(request.contentType || &apos;text/plain&apos;)
+    );
     target.put(&apos;targetMethod&apos;, request.method);
     target.put(&apos;responseTarget&apos;, &apos;none&apos;);
 
@@ -1548,6 +1556,14 @@ return;</undeployScript>
             middlewarePath: &apos;/echosos/qr&apos;,
             responseTarget: &apos;hapi&apos;,
             logMessage: &apos;EchoSOS&apos;
+        },
+        {
+            id: &apos;echosos.notfall.post&apos;, method: &apos;POST&apos;,
+            path: &apos;/v1/echosos/notfall-logobject&apos;,
+            middlewarePath: &apos;/echosos/poc-notfall-logobject&apos;,
+            baseUrl: &apos;http://python-middleware:8000&apos;,
+            responseTarget: &apos;none&apos;,
+            logMessage: &apos;EchoSOS Notfall-Logobject (POST)&apos;
         },
         {
             id: &apos;echosos.notfall&apos;, method: &apos;GET&apos;,
