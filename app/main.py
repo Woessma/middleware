@@ -1379,6 +1379,21 @@ async def echosos_poc_notfall_logobject_get(request: Request):
     claims = await _authorize_echosos_read(request)
     params = request.query_params
     fields = set(params)
+    source_url = params.get("source_url", "").strip()
+
+    # Kulanz: Wird der EchoSOS-Link unencodiert in die URL-Zeile gesetzt,
+    # zerlegen die '&' des Fragments ihn in viele Einzelparameter
+    # (source_url=...%23a%3DBHKL & b=1 & f=... & ...). Dann den
+    # Original-Link aus der rohen Query rekonstruieren.
+    raw_query = request.scope.get("query_string", b"").decode("latin-1")
+    if source_url and len(fields) > 1 and raw_query.startswith("source_url="):
+        candidate = unquote(raw_query[len("source_url="):])
+        if re.match(r"(?i)^https?%3a", candidate):
+            candidate = unquote(candidate)
+        if candidate.lower().startswith("https://eid.echosos.com/"):
+            source_url = candidate
+            fields = {"source_url"}
+
     allowed = (
         {"source_url"},
         {"identifier"},
@@ -1397,7 +1412,6 @@ async def echosos_poc_notfall_logobject_get(request: Request):
             ),
         )
 
-    source_url = params.get("source_url", "").strip()
     qr_fallback = bool(source_url)
     data = None
     if source_url:

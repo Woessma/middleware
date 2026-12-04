@@ -310,6 +310,25 @@ class EchoSosFhirProxyTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    def test_poc_get_reconstructs_unencoded_echosos_link(self):
+        # Roher Link in der URL-Zeile: die '&' des Fragments zerlegen ihn
+        # in viele Parameter; der Original-Link wird aus der rohen Query
+        # rekonstruiert.
+        broken = (
+            "/echosos/poc-notfall-logobject?source_url="
+            "https%3A%2F%2Feid.echosos.com%2F%23a%3DBHKL"
+            "&b=1&f=Eva%2520&g=fGBP&l=Beispiel%2520&o=0"
+        )
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=[]),
+        ):
+            response = self.client.get(broken, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        personal = response.json()["personal"]
+        self.assertEqual(personal["firstName"], "Eva")
+        self.assertEqual(personal["lastName"], "Beispiel")
+
     def test_poc_get_ambiguous_mpi_returns_409(self):
         results = [
             {"goldenId": g, "grade": "possible", "name": "Eva", "identifiers": [], "sources": []}
