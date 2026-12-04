@@ -52,6 +52,17 @@
 >    `…/mdm-patient-search.html` und `…/mdm-review.html` als Valid
 >    Redirect URIs eintragen (beide Seiten nutzen den PKCE-Login wie
 >    test-client.html).
+> 10. **BridgeLink-JVM-Truststore:** Die interne Root-CA (im LAB
+>    `omnilink-caddy-root.crt`, bereits in den Container gemountet) muss
+>    zusätzlich in die **Java-cacerts** importiert werden
+>    (`keytool -importcert -alias omnilink-root -file <crt> -cacerts
+>    -storepass changeit -noprompt`), sonst scheitern HTTPS-Destinationen
+>    ohne SSL-Manager-Eintrag mit `PKIX path building failed` (so geschehen
+>    bei `10 Epic JWKS` und der neuen GET-Destination). Achtung: Der Import
+>    liegt im Container-Layer und geht bei einem Recreate verloren — in der
+>    Zielumgebung per Image/Entrypoint verankern. Die Route
+>    `echosos.notfall` umgeht TLS zusätzlich per Docker-internem
+>    `baseUrl: http://python-middleware:8000`.
 
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:

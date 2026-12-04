@@ -1447,7 +1447,7 @@ return;</undeployScript>
 
     target.put(
         &apos;targetUrl&apos;,
-        String(middlewareBaseUrl) + route.middlewarePath +
+        String(route.baseUrl || middlewareBaseUrl) + route.middlewarePath +
         (route.forwardQuery ? request.query : &apos;&apos;)
     );
     target.put(&apos;responseTarget&apos;, route.responseTarget);
@@ -1553,6 +1553,7 @@ return;</undeployScript>
             id: &apos;echosos.notfall&apos;, method: &apos;GET&apos;,
             path: &apos;/v1/echosos/notfall-logobject&apos;,
             middlewarePath: &apos;/echosos/poc-notfall-logobject&apos;,
+            baseUrl: &apos;http://python-middleware:8000&apos;,
             forwardQuery: true,
             responseTarget: &apos;none&apos;, emptyBody: true,
             logMessage: &apos;EchoSOS Notfall-Logobject (GET)&apos;
