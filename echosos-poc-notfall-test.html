@@ -157,7 +157,7 @@
 
         <section id="patientMode">
           <h3>Patientensuche</h3>
-          <p class="hint">Lokalen HAPI per Identifier oder mit Name und Geburtsdatum durchsuchen. Bestätigt verknüpfte Treffer erscheinen einmal unter der ID des Golden Patient.</p>
+          <p class="hint">Die Suche klärt die Identität über den MPI (MDM). Treffer erscheinen einmal pro Golden Patient, mit den Quellen, die die Person kennen; der Abruf aggregiert anschliessend alle Quellen (intern, VACD, Epic).</p>
           <div class="search-grid">
             <div class="wide">
               <label for="searchType">Suchkriterium</label>
@@ -198,7 +198,7 @@
             </div>
           </div>
           <div class="actions">
-            <button id="searchPatients" type="button">Lokalen HAPI durchsuchen</button>
+            <button id="searchPatients" type="button">Über den MPI suchen</button>
           </div>
           <div id="searchResults" aria-live="polite"></div>
           <div id="selectedPatient" class="selected-patient" hidden></div>
@@ -308,13 +308,15 @@
     }
 
     function selectPatient(patient) {
-      selectedPatient = { id: patient.id };
+      selectedPatient = { id: patient.id || null, goldenId: patient.goldenId || null };
       const target = $('selectedPatient');
       target.replaceChildren();
       const heading = document.createElement('strong');
       heading.textContent = 'Ausgewählt: ' + patientName(patient);
       const details = document.createElement('p');
-      details.textContent = 'FHIR-ID: ' + patient.id
+      details.textContent = (patient.id
+        ? 'FHIR-ID: ' + patient.id
+        : 'Golden-ID (MPI): ' + patient.goldenId + ' — Abruf nur aus externen Quellen')
         + (patient.birthDate ? ' · Geburtsdatum: ' + patient.birthDate : '');
       target.append(heading, details);
       target.hidden = false;
@@ -344,11 +346,21 @@
         const heading = document.createElement('h3');
         heading.textContent = patientName(patient);
         const details = document.createElement('p');
-        details.textContent = 'FHIR-ID: ' + (patient.id || 'nicht angegeben')
+        details.textContent = (patient.id
+          ? 'FHIR-ID: ' + patient.id
+          : 'Kein interner Datensatz (Golden-ID: ' + (patient.goldenId || 'unbekannt') + ')')
           + ' · Geburtsdatum: ' + (patient.birthDate || 'nicht angegeben')
-          + ' · Geschlecht: ' + (patient.gender || 'nicht angegeben');
+          + ' · Geschlecht: ' + (patient.gender || 'nicht angegeben')
+          + (Array.isArray(patient.sources) && patient.sources.length
+            ? ' · Quellen: ' + patient.sources.join(', ') : '');
         card.append(heading, details);
-        if (patient.id) {
+        if (patient.ambiguous) {
+          const warning = document.createElement('p');
+          warning.className = 'hint';
+          warning.textContent = 'Interne Zuordnung mehrdeutig; nur externe Quellen abrufbar.';
+          card.append(warning);
+        }
+        if (patient.id || patient.goldenId) {
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = 'Diesen Patienten auswählen';
@@ -456,7 +468,9 @@
       let contentType;
       if (patientMode) {
         if (!selectedPatient) throw new Error('Bitte zuerst einen Patienten auswählen.');
-        body = JSON.stringify({ patientId: selectedPatient.id });
+        body = JSON.stringify(selectedPatient.id
+          ? { patientId: selectedPatient.id }
+          : { goldenId: selectedPatient.goldenId });
         contentType = 'application/json';
       } else {
         const url = $('sourceUrl').value.trim();

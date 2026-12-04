@@ -96,6 +96,7 @@ from services.fhir_mdm_service import (
     FhirMdmMatchConflictError,
     MDM_RESOURCE_TYPES,
     feed_mdm_demographics,
+    find_clinical_by_identity,
     make_mdm_same_patient_matcher,
     reconcile_mdm_resources,
 )
@@ -158,6 +159,7 @@ from services.mdm_federation_service import (
     federated_external_resources,
     federated_patient_everything,
     federated_patient_search,
+    mdm_sources,
 )
 from services.refdata_service import RefdataRefreshError, refresh_partner_files
 from services.emediplan_mapping_service import (
@@ -1219,14 +1221,49 @@ async def echosos_poc_notfall_logobject(request: Request):
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Ungültiger Request") from exc
         patient_id = body.get("patientId") if isinstance(body, dict) else None
-        if (
-            not isinstance(patient_id, str)
-            or not 1 <= len(patient_id) <= 64
-            or not all(
-                character in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"
-                for character in patient_id
+        golden_id = body.get("goldenId") if isinstance(body, dict) else None
+
+        def _valid_fhir_id(value):
+            return (
+                isinstance(value, str)
+                and 1 <= len(value) <= 64
+                and all(
+                    character in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"
+                    for character in value
+                )
             )
-        ):
+
+        if (patient_id is None) == (golden_id is None):
+            raise HTTPException(status_code=400, detail="Genau eine Patient- oder Golden-ID angeben")
+        if golden_id is not None:
+            # MPI-only-Identität (kein klinischer Record): Akte kommt rein
+            # aus den externen Quellen des föderierten Lesens.
+            if not _valid_fhir_id(golden_id):
+                raise HTTPException(status_code=400, detail="Ungültige Golden-ID")
+            external_keys = [
+                source["key"] for source in mdm_sources() if source["key"] != "intern"
+            ]
+            try:
+                payload = await run_in_threadpool(
+                    federated_patient_everything, golden_id, external_keys,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except (FhirMdmLookupError, requests.RequestException) as exc:
+                logger.warning("Federated chart for golden %s failed: %s", golden_id, type(exc).__name__)
+                raise HTTPException(status_code=502, detail="Föderierte Patientendaten konnten nicht geladen werden.") from exc
+            try:
+                enriched = enrich_poc_notfall_logobject(
+                    to_poc_notfall_logobject({}), {}, payload["bundle"]
+                )
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                logger.warning("EchoSOS FHIR data could not be merged: %s", exc)
+                raise HTTPException(status_code=502, detail="FHIR-Patientendaten ungültig") from exc
+            return JSONResponse(enriched, headers={
+                "Cache-Control": "no-store",
+                "X-MDM-Sources": _mdm_sources_header(payload["sources"]),
+            })
+        if not _valid_fhir_id(patient_id):
             raise HTTPException(status_code=400, detail="Ungültige Patient-ID")
         logobject = to_poc_notfall_logobject({})
     else:
@@ -1470,85 +1507,52 @@ async def echosos_poc_notfall_patients(request: Request):
     ):
         raise HTTPException(status_code=400, detail="Ungültige Suchkriterien")
 
+    # Identitaetsklaerung ueber den MPI ($mdm-match); je Treffer wird der
+    # klinische Record ueber die Business-Identifier aufgeloest. Treffer
+    # ohne klinischen Record (z. B. reine Fremdsystem-Patienten) bleiben
+    # waehlbar — der Abruf laeuft dann rein ueber die externen Quellen.
     try:
-        response = await _proxy_echosos_fhir_request(
-            "Patient", request, query_params=[*criteria.items(), ("_count", "20")],
+        results = await run_in_threadpool(
+            federated_patient_search, {field: criteria[field].strip() for field in fields}
         )
-        if response.status_code != 200:
-            raise FhirMdmLookupError("FHIR patient search failed")
-        bundle = json.loads(response.body)
-        if (
-            not isinstance(bundle, dict)
-            or bundle.get("resourceType") != "Bundle"
-            or bundle.get("type") != "searchset"
-        ):
-            raise ValueError("Invalid FHIR patient search bundle")
-        entries = bundle.get("entry", [])
-        links = bundle.get("link", [])
-        if not isinstance(entries, list) or not isinstance(links, list):
-            raise ValueError("Invalid FHIR patient search page")
-        total = bundle.get("total")
-        if total is not None and (
-            not isinstance(total, int)
-            or isinstance(total, bool)
-            or total < len(entries)
-        ):
-            raise FhirMdmLookupError("FHIR patient search returned an invalid result count")
-        matches = {}
-        for index, entry in enumerate(entries):
-            resource = entry.get("resource") if isinstance(entry, dict) else None
-            if (
-                not isinstance(resource, dict)
-                or resource.get("resourceType") == "OperationOutcome"
-                or resource.get("resourceType") != "Patient"
-            ):
-                raise FhirMdmLookupError("FHIR patient search contains an incomplete result")
-            patient_id = resource["id"]
-            if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id) or patient_id in {".", ".."}:
-                raise ValueError("Invalid FHIR patient ID")
-            if index < 20:
-                matches[patient_id] = resource
-        if any(
-            not isinstance(link, dict) or not isinstance(link.get("relation"), str)
-            for link in links
-        ):
-            raise FhirMdmLookupError("FHIR patient search returned invalid pagination")
-
-        patients = {}
-        for patient_id, resource in matches.items():
-            # Seit der MPI-Trennung ist jeder klinische Patient sein eigener
-            # Primaerdatensatz; Golden Records existieren nur im MPI.
-            primary_id = patient_id
-            if primary_id in patients:
-                continue
-            primary = matches.get(primary_id)
-            if primary is None:
-                if primary_id in {".", ".."}:
-                    raise ValueError("Invalid Golden Patient ID")
-                response = await _proxy_echosos_fhir_request(
-                    f"Patient/{primary_id}", request, query_params=[],
-                )
-                if response.status_code != 200:
-                    raise FhirMdmLookupError("Golden Patient could not be loaded")
-                primary = json.loads(response.body)
-                if primary["resourceType"] != "Patient" or primary["id"] != primary_id:
-                    raise ValueError("Invalid Golden Patient response")
-            patients[primary_id] = {
-                field: primary[field] for field in ("id", "name", "birthDate", "gender") if field in primary
+        patients = []
+        for result in results[:20]:
+            entry = {
+                "goldenId": result["goldenId"],
+                "name": [{"text": result["name"]}] if result.get("name") else [],
+                "sources": [
+                    source["label"] for source in result["sources"] if source["known"]
+                ],
             }
-        truncated = (
-            len(entries) > 20
-            or any(link["relation"] == "next" for link in links)
-            or (total is not None and total > len(entries))
-        )
+            for field in ("birthDate", "gender"):
+                if result.get(field):
+                    entry[field] = result[field]
+            try:
+                clinical = await run_in_threadpool(
+                    find_clinical_by_identity, "Patient", result["identifiers"]
+                )
+            except FhirResourceMatchConflictError:
+                clinical = None
+                entry["ambiguous"] = True
+            if clinical is not None:
+                entry["id"] = clinical.get("id")
+                for field in ("name", "birthDate", "gender"):
+                    if clinical.get(field):
+                        entry[field] = clinical[field]
+            else:
+                entry.setdefault("id", None)
+            patients.append(entry)
+        truncated = len(results) > 20
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FhirMdmMatchConflictError as exc:
         raise HTTPException(status_code=409, detail="MDM-Patientenzuordnung ist nicht eindeutig.") from exc
-    except (FhirMdmLookupError, requests.RequestException, ValueError, KeyError, TypeError) as exc:
+    except (FhirMdmLookupError, requests.RequestException, KeyError, TypeError) as exc:
         logger.warning("EchoSOS MDM patient search unavailable: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Verknüpfte Patientensuche konnte nicht abgeschlossen werden.") from exc
 
     return JSONResponse(
-        {"patients": list(patients.values()), "truncated": truncated},
+        {"patients": patients, "truncated": truncated},
         headers={"Cache-Control": "no-store"},
     )
 

@@ -85,22 +85,33 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertIn("sourceFile", response.text)
         self.assertIn("POC-JSON erzeugen", response.text)
 
-    def test_poc_search_returns_each_clinical_patient_once(self):
-        demographic_fields = {"name": [{"family": "Beispiel"}], "birthDate": "1980-01-02"}
-        upstream = {
-            "resourceType": "Bundle",
-            "type": "searchset",
-            "entry": [
-                {"resource": {"resourceType": "Patient", "id": pid, **demographic_fields}}
-                for pid in ("source", "golden", "unlinked")
-            ],
-            "link": [{"relation": "next", "url": "https://fhir.example/next"}],
-        }
+    def test_poc_search_resolves_mpi_results_to_clinical_records(self):
+        results = [
+            {
+                "goldenId": "g1", "grade": "certain", "name": "Eva Beispiel",
+                "birthDate": "1980-01-02", "gender": "female",
+                "identifiers": [{"system": "urn:oid:2.16.756.5.32", "value": "756"}],
+                "sources": [
+                    {"key": "intern", "label": "Intern", "configured": True, "known": True},
+                    {"key": "vacd", "label": "VACD", "configured": True, "known": True},
+                ],
+            },
+            {
+                "goldenId": "g2", "grade": "possible", "name": "Theo Extern",
+                "birthDate": "1948-07-07", "gender": "male",
+                "identifiers": [{"system": "ceid", "value": "X"}],
+                "sources": [
+                    {"key": "epic", "label": "Epic", "configured": True, "known": True},
+                ],
+            },
+        ]
+        clinical = {"resourceType": "Patient", "id": "c1",
+                    "name": [{"family": "Beispiel", "given": ["Eva"]}],
+                    "birthDate": "1980-01-02", "gender": "female"}
         with (
             patch("main.authorize_echosos"),
-            patch("main._proxy_echosos_fhir_request", return_value=Mock(
-                status_code=200, body=json.dumps(upstream).encode(),
-            )) as lookup,
+            patch("main.federated_patient_search", return_value=results) as search,
+            patch("main.find_clinical_by_identity", side_effect=[clinical, None]),
         ):
             response = self.client.get(
                 "/echosos/poc-notfall-patients",
@@ -108,79 +119,89 @@ class EchoSosFhirProxyTests(unittest.TestCase):
                 headers=self.headers,
             )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            "patients": [{"id": pid, **demographic_fields} for pid in ("source", "golden", "unlinked")],
-            "truncated": True,
-        })
-        lookup.assert_awaited_once()
+        payload = response.json()
+        self.assertFalse(payload["truncated"])
+        first, second = payload["patients"]
+        self.assertEqual(first["id"], "c1")
+        self.assertEqual(first["name"], clinical["name"])
+        self.assertEqual(first["sources"], ["Intern", "VACD"])
+        self.assertIsNone(second["id"])
+        self.assertEqual(second["goldenId"], "g2")
+        self.assertEqual(second["sources"], ["Epic"])
+        search.assert_called_once_with(
+            {"family": "Beispiel", "given": "Eva", "birthdate": "1980-01-02"}
+        )
 
-    def test_poc_search_rejects_embedded_operation_outcome(self):
-        body = {
-            "resourceType": "Bundle",
-            "type": "searchset",
-            "entry": [
-                {"resource": {"resourceType": "Patient", "id": "patient"}},
-                {"resource": {
-                    "resourceType": "OperationOutcome",
-                    "issue": [{"severity": "error", "code": "exception"}],
-                }},
-            ],
-        }
+    def test_poc_search_marks_ambiguous_clinical_resolution(self):
+        from services.fhir_duplicate_service import FhirResourceMatchConflictError
+
+        results = [{
+            "goldenId": "g1", "grade": "certain", "name": "Eva Beispiel",
+            "identifiers": [], "sources": [],
+        }]
         with (
             patch("main.authorize_echosos"),
-            patch("main._proxy_echosos_fhir_request", return_value=Mock(
-                status_code=200, body=json.dumps(body).encode(),
-            )),
+            patch("main.federated_patient_search", return_value=results),
+            patch("main.find_clinical_by_identity",
+                  side_effect=FhirResourceMatchConflictError("ambiguous")),
         ):
             response = self.client.get(
                 "/echosos/poc-notfall-patients",
-                params={"identifier": "urn:test|1"},
-                headers=self.headers,
+                params={"identifier": "urn:test|1"}, headers=self.headers,
             )
+        self.assertEqual(response.status_code, 200)
+        patient = response.json()["patients"][0]
+        self.assertIsNone(patient["id"])
+        self.assertTrue(patient["ambiguous"])
 
+    def test_poc_search_unavailable_mpi_returns_502(self):
+        from services.fhir_mdm_service import FhirMdmLookupError
+
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", side_effect=FhirMdmLookupError("down")),
+        ):
+            response = self.client.get(
+                "/echosos/poc-notfall-patients",
+                params={"identifier": "urn:test|1"}, headers=self.headers,
+            )
         self.assertEqual(response.status_code, 502)
 
-    def test_poc_search_marks_unloaded_total_as_truncated(self):
-        body = {
-            "resourceType": "Bundle",
-            "type": "searchset",
-            "total": 2,
-            "entry": [{"resource": {"resourceType": "Patient", "id": "patient"}}],
+    def test_poc_logobject_accepts_golden_id_for_external_only_identity(self):
+        payload = {
+            "sources": [{"key": "vacd", "label": "VACD", "status": "ok", "resourceCount": 1}],
+            "bundle": {"resourceType": "Bundle", "type": "searchset", "entry": [
+                {"resource": {"resourceType": "Patient", "id": "v1",
+                              "name": [{"family": "Extern", "given": ["Theo"]}],
+                              "birthDate": "1948-07-07", "gender": "male"}},
+            ]},
         }
         with (
             patch("main.authorize_echosos"),
-            patch("main._proxy_echosos_fhir_request", return_value=Mock(
-                status_code=200, body=json.dumps(body).encode(),
-            )),
+            patch("main.federated_patient_everything", return_value=payload) as everything,
         ):
-            response = self.client.get(
-                "/echosos/poc-notfall-patients",
-                params={"identifier": "urn:test|1"},
-                headers=self.headers,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["truncated"])
-
-    def test_poc_search_returns_identifier_match_directly(self):
-        source = {"resourceType": "Patient", "id": "source"}
-        with (
-            patch("main.authorize_echosos"),
-            patch("main._proxy_echosos_fhir_request", side_effect=[
-                Mock(status_code=200, body=json.dumps({
-                    "resourceType": "Bundle", "type": "searchset",
-                    "entry": [{"resource": source}],
-                }).encode()),
-            ]) as lookup,
-        ):
-            response = self.client.get(
-                "/echosos/poc-notfall-patients", params={"identifier": "urn:test|1"}, headers=self.headers,
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject",
+                json={"goldenId": "g2"},
+                headers={**self.headers, "Content-Type": "application/json"},
             )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            "patients": [{"id": "source"}], "truncated": False,
-        })
-        self.assertEqual([call.args[0] for call in lookup.await_args_list], ["Patient"])
+        self.assertEqual(response.headers["X-MDM-Sources"], "vacd=ok(1)")
+        self.assertEqual(response.json()["personal"]["lastName"], "Extern")
+        self.assertEqual(everything.call_args.args[0], "g2")
+        self.assertNotIn("intern", everything.call_args.args[1])
+
+    def test_poc_logobject_rejects_both_or_no_selection_ids(self):
+        with patch("main.authorize_echosos"):
+            for body in ({}, {"patientId": "a", "goldenId": "b"}):
+                response = self.client.post(
+                    "/echosos/poc-notfall-logobject", json=body,
+                    headers={**self.headers, "Content-Type": "application/json"},
+                )
+                self.assertEqual(response.status_code, 400)
+
+
+
 
     def _mock_poc_access(self):
         self.enterContext(patch("main.authorize_echosos"))
