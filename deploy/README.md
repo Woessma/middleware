@@ -63,6 +63,21 @@
 >    Zielumgebung per Image/Entrypoint verankern. Die Route
 >    `echosos.notfall` umgeht TLS zusätzlich per Docker-internem
 >    `baseUrl: http://python-middleware:8000`.
+> 11. **API-Route-Dispatcher neu importieren und DEPLOYEN:** Der Channel
+>    im Zip ist veraltet; massgeblich ist
+>    [../bridgelink/api_route_dispatcher.xml](../bridgelink/api_route_dispatcher.xml)
+>    (POST-only Notfall-Route `echosos.notfall.post`,
+>    `binaryMimeTypes` inkl. `multipart/.*`, `requestContentType` aus
+>    dem Request, Statusprüfung über `responseStatusCode`). Achtung,
+>    teuer gelernt: **Import ≠ Deploy** — nach jedem Channel-Import in
+>    der BridgeLink-Oberfläche explizit „Deploy" ausführen, sonst läuft
+>    die alte Revision weiter (gilt auch nach Code-Template-Änderungen).
+> 12. **Middleware-`.env`: `ECHOSOS_KEYCLOAK_ALLOWED_CLIENTS`** muss alle
+>    Keycloak-Clients auflisten, die die EchoSOS-/Notfall-Endpunkte
+>    aufrufen dürfen (im LAB `app-omnilink-cardtest,api-mwo01`; der
+>    zweite ist der Bruno-/API-Client). Fehlt ein Client, antwortet die
+>    Middleware mit 403 „Keycloak client not permitted for EchoSOS
+>    access". Vorlage: [../.env.example](../.env.example).
 
 Vorlagen für den Neuaufbau gemäss
 [Migrationsanleitung](../docs/migration-vdc-anleitung.md). Reihenfolge:
@@ -95,7 +110,9 @@ Ansible-Aufsetzanleitungen: [ansible-datenbanken.md](ansible-datenbanken.md)
    Applikations-Netz erreichbar, kein Proxy-/Gateway-Routing.
 4. **Integration-Engine-VM** — BridgeLink/OIE installieren und den
    Channel [../bridgelink/api_route_dispatcher.xml](../bridgelink/api_route_dispatcher.xml)
-   (Revision 117) importieren; Destinations auf die Umgebungs-Hostnamen.
+   (aktueller Repo-Stand, siehe Nachtrag 11) importieren **und
+   deployen**; Destinations auf die Umgebungs-Hostnamen. Root-CA in die
+   Java-cacerts importieren (Nachtrag 10).
 5. **Middleware-VM** — [middleware/middleware.container](middleware/middleware.container):
    Image aus dem Repo bauen, `/etc/omnilink/middleware.env` aus
    [../.env.example](../.env.example), EPIC-Key ablegen, starten.

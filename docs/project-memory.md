@@ -1,6 +1,6 @@
 # BridgeLink - Project Memory
 
-Stand: 2026-12-03
+Stand: 2026-12-04
 
 ## Verwendung
 
@@ -11,6 +11,73 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 [HAPI MDM](hapi-mdm.md). Ältere Einträge nur heranziehen, wenn sie für die
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
+
+## 2026-12-04: Notfall-Usecase föderiert, MPI-only-Suchen, POST-only-API über BridgeLink
+
+### Ergebnis des Tages
+
+Der EchoSOS-Notfall-Usecase läuft jetzt durchgängig nach dem Zielbild
+„MPI klärt Identität, Quellsysteme liefern klinische Daten" und ist von
+aussen per Bruno über `POST https://api.omnilink.ch/v1/echosos/notfall-logobject`
+nutzbar — **eine Route, die Middleware erkennt die Eingabe am Body**
+(analog CDA Raw/File). Alle fünf Eingabeformen live verifiziert:
+JSON-Kriterien (`family/given/birthdate` → Theodore inkl.
+Epic-Allergien), `identifier`/`identifierSystem+identifierValue`,
+`sourceUrl`, EchoSOS-Link als `text/plain` sowie QR-PNG als
+File/Binary **und** Multipart (122 ms warm).
+
+1. **Föderierte Notfallakte:** `federated_external_resources`
+   (mdm_federation_service) + `_extend_chart_with_federation` (main.py)
+   hängen VACD-/Epic-Ressourcen an die interne Akte; Quellenstatus im
+   Antwort-Header `X-MDM-Sources`.
+2. **Alle Patientensuchen MPI-only:** POC-Suche und QR-Pfad laufen über
+   `federated_patient_search` + `find_clinical_by_identity`; MPI-only-
+   Identitäten (z. B. Epic-Patienten) über den `goldenId`-Pfad wählbar;
+   Review-Flow (409) bei Mehrdeutigkeit, QR-only-Fallback ohne Treffer.
+3. **EchoSOS-Schreibimport zurückgebaut:** `/echosos/import` und
+   `/echosos/qr` antworten HTTP 410 mit OperationOutcome. Begründung:
+   EchoSOS liefert keinen stabilen Identifier → kein deterministischer
+   Upsert → Dubletten by design; widerspricht dem MPI-Konzept.
+4. **GET-Variante wieder entfernt, bewusst POST-only** (Encoding-Fallen
+   mit `source_url` in Query-Strings); Query-Parameter am POST werden
+   ignoriert, leerer Body mit Query-Params liefert jetzt eine
+   wegweisende 400-Meldung Richtung JSON-Body.
+
+### Dispatcher-/Gateway-Fixes (teuer erarbeitet, siehe auch deploy/README Nachträge 10–12)
+
+- **Import ≠ Deploy:** Nach Channel-Import lief die alte Revision
+  weiter (502-Forensik über Dashboard und Derby-WAL) — immer explizit
+  deployen.
+- `connectorMap('responseStatusLine')` ist beim HTTP-Sender immer
+  null → Statusprüfung auf `responseStatusCode` umgestellt (behebt
+  auch 272 Altfehler bei `10 Epic JWKS`).
+- **PKIX/SSLHandshake:** BridgeLink-JVM-cacerts kennen die
+  omnilink-Root-CA nicht; keytool-Import lebt nur im Container-Layer
+  (Recreate!). Interne Route umgeht TLS per
+  `baseUrl: http://python-middleware:8000` (olRouteApply erweitert).
+- **Multipart/Binär:** Listener-`binaryMimeTypes` um `multipart/.*`
+  ergänzt, `requestContentType` war verwaist (Velocity-Literal im
+  Header) und wird jetzt aus dem Request gesetzt. Mirth liefert binär
+  erfasste Bodies als **zeilenumgebrochenes Base64** —
+  `b64decode(validate=True)` braucht vorher einen Whitespace-Strip.
+- Middleware-Toleranzkette in `extract_echosos_url`: Base64-Umschlag →
+  Multipart-Part → ggf. nochmal Base64 → PKPass/Link/PIL-QR.
+- `.env`: `ECHOSOS_KEYCLOAK_ALLOWED_CLIENTS=app-omnilink-cardtest,api-mwo01`
+  (sonst 403 „client not permitted"; Bruno-Client `api-mwo01`).
+
+### Offene Punkte
+
+- Epic-Latenz ~15–18 s bei grossen Akten (optionaler `sources`-Filter
+  angedacht); DocumentReference-Seite weiterhin bei 200 gekappt.
+- Keycloak-Redirect-URI für `mdm-review.html` fehlt noch.
+- Aufräumkandidat: toter Code `_patient_search` in echosos_service
+  samt Unit-Tests; BridgeLink-Route auf `/echosos/qr` (antwortet 410).
+- cacerts-Import im BridgeLink-Image/Entrypoint verankern
+  (deploy/README Nachtrag 10).
+
+Commits (origin + post synchron): 52f080c, 5474b35, 2978a39, 453f1d1,
+92f86ca, 1d181a5, 5351d18, b37b8ce, 85bb09c, a4b9b4f, 72fd851, 7d604c4,
+60e75ed, 1353af5, 0aad502, 0b01b4d, 1896cf4.
 
 ## 2026-12-03 (Nachmittag): Epic-Live-Anbindung, Föderations-UI und VACD-Producer-Pfad
 
