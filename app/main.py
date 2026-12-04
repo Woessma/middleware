@@ -1325,7 +1325,19 @@ async def echosos_poc_notfall_logobject(request: Request):
     else:
         raw_bytes = await request.body()
         if not raw_bytes:
-            raise HTTPException(status_code=400, detail="Keine QR-Daten vorhanden.")
+            hint = (
+                " Query-Parameter werden nicht ausgewertet — Suchkriterien als "
+                'JSON-Body senden, z. B. {"family": "...", "given": "...", '
+                '"birthdate": "YYYY-MM-DD"}.'
+                if request.query_params else ""
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Leerer Body: QR-Bild/PKPass, EchoSOS-Link (text/plain) "
+                    "oder JSON-Kriterien erwartet." + hint
+                ),
+            )
         try:
             url = await run_in_threadpool(
                 extract_echosos_url, raw_bytes, request.headers.get("content-type"),
