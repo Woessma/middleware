@@ -200,6 +200,52 @@ class EchoSosFhirProxyTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    def test_poc_qr_without_internal_patient_uses_external_sources(self):
+        url = "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"
+        results = [{
+            "goldenId": "g9", "grade": "possible", "name": "Eva Beispiel",
+            "identifiers": [],
+            "sources": [{"key": "vacd", "label": "VACD", "configured": True, "known": True}],
+        }]
+        payload = {
+            "sources": [{"key": "vacd", "label": "VACD", "status": "ok", "resourceCount": 1}],
+            "bundle": {"resourceType": "Bundle", "type": "searchset", "entry": [
+                {"resource": {"resourceType": "Condition",
+                              "code": {"coding": [{"code": "x"}], "text": "Asthma"}}},
+            ]},
+        }
+        with (
+            patch("main.authorize_echosos"),
+            patch("main._patient_search", return_value=None),
+            patch("main.federated_patient_search", return_value=results),
+            patch("main.federated_patient_everything", return_value=payload),
+        ):
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject", content=url,
+                headers={**self.headers, "Content-Type": "text/plain"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["X-MDM-Sources"], "vacd=ok(1)")
+        body = response.json()
+        # QR-Demografie bleibt führend, externe Daten ergänzen.
+        self.assertEqual(body["personal"]["lastName"], "Beispiel")
+        self.assertIn("Asthma", body["medical"]["preExistingConditions"])
+
+    def test_poc_qr_without_any_match_falls_back_to_qr_data(self):
+        url = "https://eid.echosos.com/#b=1&f=Eva&g=fGBP&l=Beispiel"
+        with (
+            patch("main.authorize_echosos"),
+            patch("main._patient_search", return_value=None),
+            patch("main.federated_patient_search", return_value=[]),
+        ):
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject", content=url,
+                headers={**self.headers, "Content-Type": "text/plain"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("X-MDM-Sources", response.headers)
+        self.assertEqual(response.json()["personal"]["lastName"], "Beispiel")
+
 
 
 
@@ -378,7 +424,11 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(data["personal"]["firstName"], "Eva")
         self.assertEqual(data["emergencyContacts"][0]["lastName"], "Beispiel")
         self.assertIsNone(data["personal"]["sex"])
-        post.assert_not_called()
+        # Seit dem MPI-Fallback ist genau ein lesender $mdm-match-POST
+        # erlaubt; geschrieben wird weiterhin nichts.
+        self.assertTrue(all(
+            "$mdm-match" in call.args[0] for call in post.call_args_list
+        ))
         put.assert_not_called()
 
     @patch("main._proxy_echosos_fhir_request", new_callable=AsyncMock)

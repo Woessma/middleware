@@ -1312,7 +1312,11 @@ async def echosos_poc_notfall_logobject(request: Request):
                 raise HTTPException(status_code=502, detail="FHIR-Patientensuche nicht verfügbar") from exc
 
             if patient is None:
-                return logobject
+                # Kein interner Patient: über den MPI prüfen, ob externe
+                # Quellen die Person kennen — deren Daten ergänzen das
+                # QR-basierte Logobject (QR-Felder behalten Vorrang).
+                # Ohne MPI-Treffer bleibt das POC-JSON rein aus QR-Daten.
+                return await _external_only_logobject_or_fallback(logobject, data)
             patient_id = patient.get("id")
             if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
                 raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
@@ -1658,6 +1662,51 @@ def _mdm_sources_header(summary: list[dict]) -> str:
             status = f"{status}({item['resourceCount']})"
         parts.append(f"{item.get('key')}={status}")
     return ", ".join(parts)
+
+
+async def _external_only_logobject_or_fallback(logobject: dict, data: dict):
+    """QR-Logobject mit externen MDM-Quellen anreichern (best effort).
+
+    Findet der MPI genau eine Identität mit bekannten externen Quellen,
+    werden deren klinische Daten ergänzt (QR-Felder behalten Vorrang,
+    ``enrich`` füllt nur leere Felder). Mehrdeutige MPI-Treffer oder
+    Fehler degradieren zum reinen QR-Logobject.
+    """
+    try:
+        results = await run_in_threadpool(
+            federated_patient_search,
+            {
+                "family": data["family"],
+                "given": data["given"],
+                "birthdate": data["birth_date"],
+            },
+        )
+        externally_known = [
+            result for result in results
+            if any(
+                source["known"] and source["key"] != "intern"
+                for source in result["sources"]
+            )
+        ]
+        if len(externally_known) != 1:
+            return logobject
+        golden_id = externally_known[0]["goldenId"]
+        external_keys = [
+            source["key"] for source in mdm_sources() if source["key"] != "intern"
+        ]
+        payload = await run_in_threadpool(
+            federated_patient_everything, golden_id, external_keys,
+        )
+        enriched = enrich_poc_notfall_logobject(logobject, {}, payload["bundle"])
+        return JSONResponse(enriched, headers={
+            "Cache-Control": "no-store",
+            "X-MDM-Sources": _mdm_sources_header(payload["sources"]),
+        })
+    except Exception as exc:
+        logger.warning(
+            "External-only MDM enrichment for EchoSOS failed: %s", type(exc).__name__
+        )
+        return logobject
 
 
 @app.get("/echosos/fhir/Patient/{patient_id}/$mdm-everything")
