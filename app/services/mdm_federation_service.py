@@ -373,6 +373,52 @@ def _fetch_source_resources(source: dict, patient_id: str) -> list[dict]:
     return resources
 
 
+def federated_external_resources(patient: dict) -> tuple[list[dict], list[dict]]:
+    """Klinische Ressourcen aus den externen Quellen für einen klinischen Patienten.
+
+    Identität über die Business-Identifier des klinischen Records (die
+    MPI-Reconciliation hält sie synchron); ``intern`` wird ausgelassen,
+    die interne Akte lädt der Aufrufer selbst. Fremde Patient-Ressourcen
+    werden nicht übernommen (Demografie kommt vom internen Record).
+    Fehler einer Quelle brechen nichts ab — Status je Quelle im zweiten
+    Rückgabewert.
+    """
+    identifiers = _clean_identifiers([patient])
+    family_names = [
+        name["family"]
+        for name in patient.get("name") or []
+        if isinstance(name, dict) and name.get("family")
+    ]
+    resources, summary = [], []
+    for source in mdm_sources():
+        if source["key"] == "intern":
+            continue
+        entry = {"key": source["key"], "label": source["label"]}
+        if not source["configured"]:
+            entry["status"] = "nicht konfiguriert"
+            summary.append(entry)
+            continue
+        try:
+            source_patient_id = _find_source_patient(source, identifiers, family_names)
+            if source_patient_id is None:
+                entry["status"] = "nicht bekannt"
+            else:
+                fetched = [
+                    resource
+                    for resource in _fetch_source_resources(source, source_patient_id)
+                    if resource.get("resourceType") != "Patient"
+                ]
+                resources.extend(_tagged(resource, source) for resource in fetched)
+                entry.update({"status": "ok", "resourceCount": len(fetched)})
+        except Exception as exc:  # Quelle darf die Aggregation nicht abbrechen
+            logger.warning(
+                "MDM federation source %s failed: %s", source["key"], type(exc).__name__
+            )
+            entry["status"] = f"Fehler: {type(exc).__name__}"
+        summary.append(entry)
+    return resources, summary
+
+
 def federated_patient_everything(golden_id: str, source_keys: list[str] | None = None) -> dict:
     """Klinische Daten einer Identität aus allen bekannten Quellen."""
     response = requests.get(

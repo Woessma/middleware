@@ -137,7 +137,7 @@
   <main>
     <div class="eyebrow">EchoSOS / POC</div>
     <h1>Notfall-Logobject testen</h1>
-    <p class="muted">Wahlweise einen Patienten im lokalen FHIR-Server suchen oder EchoSOS-Daten per Link, QR-Bild oder PKPass verarbeiten. Beide Wege erzeugen das POC_Notfall_Logobject ohne FHIR- oder BridgeLink-Schreibzugriffe.</p>
+    <p class="muted">Wahlweise einen Patienten im lokalen FHIR-Server suchen oder EchoSOS-Daten per Link, QR-Bild oder PKPass verarbeiten. Beide Wege erzeugen das POC_Notfall_Logobject ohne FHIR- oder BridgeLink-Schreibzugriffe. Die Akte wird via MDM über alle bekannten Quellsysteme (intern, VACD, Epic) aggregiert; die Quellenübersicht erscheint nach dem Abruf in der Statuszeile.</p>
 
     <div id="status" class="status" role="status" aria-live="polite"></div>
     <input id="keycloakClientId" type="hidden" value="app-omnilink-cardtest">
@@ -483,9 +483,12 @@
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${data?.detail || 'Notfall-Logobject konnte nicht erzeugt werden.'}`);
       $('result').textContent = JSON.stringify(data, null, 2);
-      show(patientMode
+      const mdmSources = response.headers.get('X-MDM-Sources');
+      const sourceNote = mdmSources ? ` Quellen (MDM): intern=ok, ${mdmSources}.` : '';
+      show((patientMode
         ? 'POC-JSON aus der verknüpften FHIR-Akte erzeugt. Es wurde nichts gespeichert.'
-        : 'POC-JSON aus EchoSOS-Daten erzeugt. FHIR wurde, falls möglich, nur lesend ergänzt; es wurde nichts gespeichert.');
+        : 'POC-JSON aus EchoSOS-Daten erzeugt. FHIR wurde, falls möglich, nur lesend ergänzt; es wurde nichts gespeichert.')
+        + sourceNote);
     }
 
     $('submit').addEventListener('click', async () => {

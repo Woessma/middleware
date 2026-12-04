@@ -166,6 +166,58 @@ class FederatedEverythingTests(unittest.TestCase):
         )
 
 
+class FederatedExternalResourcesTests(unittest.TestCase):
+    @patch("services.mdm_federation_service._fetch_source_resources")
+    @patch("services.mdm_federation_service._find_source_patient")
+    @patch("services.mdm_federation_service.mdm_sources")
+    def test_external_sources_skip_intern_and_patient_resources(self, sources, find_pat, fetch):
+        from services.mdm_federation_service import federated_external_resources
+
+        sources.return_value = [
+            {"key": "intern", "label": "Intern", "configured": True, "query_systems": None},
+            {"key": "vacd", "label": "VACD", "configured": True, "query_systems": ["s"]},
+            {"key": "epic", "label": "Epic", "configured": False, "query_systems": ["s"]},
+        ]
+        find_pat.return_value = "v-1"
+        fetch.return_value = [
+            {"resourceType": "Patient", "id": "v-1"},
+            {"resourceType": "Immunization", "id": "i-1"},
+        ]
+        patient = {
+            "resourceType": "Patient", "id": "c1",
+            "identifier": [{"system": "s", "value": "7560000000000"}],
+            "name": [{"family": "Joos"}],
+        }
+
+        resources, summary = federated_external_resources(patient)
+
+        # intern wird nicht abgefragt, fremde Patient-Ressource nicht übernommen
+        self.assertEqual([r["resourceType"] for r in resources], ["Immunization"])
+        self.assertTrue(any(
+            t.get("code") == "vacd"
+            for t in resources[0]["meta"]["tag"]
+        ))
+        by_key = {s["key"]: s for s in summary}
+        self.assertNotIn("intern", by_key)
+        self.assertEqual(by_key["vacd"]["status"], "ok")
+        self.assertEqual(by_key["vacd"]["resourceCount"], 1)
+        self.assertEqual(by_key["epic"]["status"], "nicht konfiguriert")
+
+    @patch("services.mdm_federation_service._find_source_patient", side_effect=RuntimeError)
+    @patch("services.mdm_federation_service.mdm_sources")
+    def test_source_failure_degrades_to_status(self, sources, find_pat):
+        from services.mdm_federation_service import federated_external_resources
+
+        sources.return_value = [
+            {"key": "vacd", "label": "VACD", "configured": True, "query_systems": ["s"]},
+        ]
+        resources, summary = federated_external_resources(
+            {"resourceType": "Patient", "identifier": [{"system": "s", "value": "x"}]}
+        )
+        self.assertEqual(resources, [])
+        self.assertEqual(summary[0]["status"], "Fehler: RuntimeError")
+
+
 class FederationEndpointTests(unittest.TestCase):
     def test_endpoints_require_auth(self):
         with (

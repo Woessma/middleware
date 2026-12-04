@@ -155,6 +155,7 @@ from services.mdm_review_service import (
     update_possible_match,
 )
 from services.mdm_federation_service import (
+    federated_external_resources,
     federated_patient_everything,
     federated_patient_search,
 )
@@ -1280,11 +1281,16 @@ async def echosos_poc_notfall_logobject(request: Request):
                 raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
 
     bundle = await _load_echosos_mdm_chart(patient_id, request)
+    federation_summary = await _extend_chart_with_federation(bundle)
     try:
-        return enrich_poc_notfall_logobject(logobject, {}, bundle)
+        enriched = enrich_poc_notfall_logobject(logobject, {}, bundle)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.warning("EchoSOS FHIR data could not be merged: %s", exc)
         raise HTTPException(status_code=502, detail="FHIR-Patientendaten ungültig") from exc
+    headers = {"Cache-Control": "no-store"}
+    if federation_summary:
+        headers["X-MDM-Sources"] = _mdm_sources_header(federation_summary)
+    return JSONResponse(enriched, headers=headers)
 
 
 @app.post("/echosos/import")
@@ -1613,6 +1619,43 @@ async def _load_echosos_mdm_chart(patient_id: str, request: Request) -> dict:
     return {"resourceType": "Bundle", "type": "searchset", "entry": list(entries.values())}
 
 
+async def _extend_chart_with_federation(bundle: dict) -> list[dict]:
+    """Externe MDM-Quellen (VACD, Epic) an die interne Akte anhängen.
+
+    Best effort: Fehler degradieren zum Status je Quelle und lassen die
+    interne Akte unangetastet. Rückgabe ist die Quellen-Zusammenfassung
+    (für den ``X-MDM-Sources``-Antwort-Header).
+    """
+    try:
+        patient = next(
+            (
+                entry.get("resource")
+                for entry in bundle.get("entry", [])
+                if isinstance(entry, dict)
+                and (entry.get("resource") or {}).get("resourceType") == "Patient"
+            ),
+            None,
+        )
+        if patient is None:
+            return []
+        resources, summary = await run_in_threadpool(federated_external_resources, patient)
+        bundle["entry"].extend({"resource": resource} for resource in resources)
+        return summary
+    except Exception as exc:
+        logger.warning("MDM federation for EchoSOS chart failed: %s", type(exc).__name__)
+        return [{"key": "federation", "status": f"Fehler: {type(exc).__name__}"}]
+
+
+def _mdm_sources_header(summary: list[dict]) -> str:
+    parts = []
+    for item in summary:
+        status = item.get("status", "")
+        if item.get("resourceCount") is not None:
+            status = f"{status}({item['resourceCount']})"
+        parts.append(f"{item.get('key')}={status}")
+    return ", ".join(parts)
+
+
 @app.get("/echosos/fhir/Patient/{patient_id}/$mdm-everything")
 async def echosos_mdm_everything(patient_id: str, request: Request):
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
@@ -1620,7 +1663,11 @@ async def echosos_mdm_everything(patient_id: str, request: Request):
 
     await _authorize_echosos_read(request)
     bundle = await _load_echosos_mdm_chart(patient_id, request)
-    return JSONResponse(bundle, media_type="application/fhir+json", headers={"Cache-Control": "no-store"})
+    federation_summary = await _extend_chart_with_federation(bundle)
+    headers = {"Cache-Control": "no-store"}
+    if federation_summary:
+        headers["X-MDM-Sources"] = _mdm_sources_header(federation_summary)
+    return JSONResponse(bundle, media_type="application/fhir+json", headers=headers)
 
 
 @app.get("/echosos/fhir/{patient_path:path}")
