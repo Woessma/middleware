@@ -201,5 +201,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 Antworten: `200` Logobject (+`X-MDM-Sources`), `404` kein MPI-Treffer
 (nur b/c — Variante a fällt auf das QR-JSON zurück), `409` mehrdeutig
 (bei a mit Review-Payload wie im POST-Flow), `400` Kriterienfehler.
+Der verwendete Keycloak-Client muss in
+`ECHOSOS_KEYCLOAK_ALLOWED_CLIENTS` stehen (im LAB:
+`app-omnilink-cardtest,api-mwo01`).
 Alternativ direkt an die Middleware:
 `GET https://middleware.local.omnilink.ch/echosos/poc-notfall-logobject`.
