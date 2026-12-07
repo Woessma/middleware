@@ -1,6 +1,6 @@
 # BridgeLink - Project Memory
 
-Stand: 2026-12-04
+Stand: 2026-12-07
 
 ## Verwendung
 
@@ -11,6 +11,43 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 [HAPI MDM](hapi-mdm.md). Ältere Einträge nur heranziehen, wenn sie für die
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
+
+## 2026-12-07: Epic-CEID-Rotation entdeckt, FHIR-ID als Direktschlüssel, MPI-Datenabgleich
+
+Ausgangspunkt: MPI-Suche fand Linda Ross (Golden 1238), aber die
+Epic-Föderation meldete „nicht bekannt" — Verdacht „Epic-Token wird
+nicht gelöst". Befund: **Token war in Ordnung**, die Sandbox fand
+Linda nur nicht über die im MPI hinterlegte CEID.
+
+1. **Root Cause — die Epic-Sandbox rotiert CEIDs** (`…688884.100`):
+   Am 07.12. waren **alle** im MPI gespeicherten CEIDs veraltet
+   (Theodore `FHRLKWL8GC2VVFS` → `FHR4M4692FCQ3HQ`, Camila
+   `FHRCRG935DXX5JK` → `FHR435S1R6VZCWT`, …). Stabil sind die
+   EPI/MRN-Systeme `…737384.0`, `…698084`, `…737384.14`.
+2. **Fix 1 — Identifier-Fallback** (56e8827): `EPIC_FALLBACK_SYSTEMS`
+   ergänzt die `query_systems` der Epic-Quelle; nach einem CEID-Miss
+   probiert `_find_source_patient` die stabilen EPI/MRN-Identifier.
+3. **Fix 2 — Epic-FHIR-ID als Direktschlüssel** (ed53da8): Epic
+   liefert die eigene FHIR-ID als regulären Identifier
+   (`http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id`).
+   Im MPI-Quellrecord hinterlegt nutzt `_find_source_patient` sie als
+   `direct_id_system` für einen `Patient/{id}`-Read (1 Epic-Call statt
+   bis zu 5 Suchen); bei 404 greift der Suchweg. 2 neue Unit-Tests.
+4. **Datenabgleich aller 8 Epic-Quellrecords** (1225, 1227, 1229–1232,
+   1237, 1239): CEIDs aktualisiert, FHIR-IDs nachgetragen (alle v2);
+   Auflösung für alle verifiziert. `Patient/1223` (JOOS-ENGMAN) blieb
+   unangetastet — dessen `.521`-CEID stammt aus der CDA-Welt.
+
+Caveats:
+- Die Blockliste von `feed_mdm_demographics` filtert FHIR-IDs beim
+  Füttern aus Epic heraus — ein erneuter Demografie-Feed könnte die
+  manuell nachgetragenen `patient-fhir-id`-Identifier wieder
+  verlieren (dann greift der EPI/MRN-Fallback; ggf. Blockliste für
+  `patient-fhir-id` öffnen).
+- Bruno-Beispiele nicht mit CEIDs bauen (docs/mdm-bruno.md
+  aktualisiert, Beispiel nutzt jetzt `…737384.0|E4007`).
+
+Commits (origin + post synchron): 56e8827, ed53da8 (+ Doku).
 
 ## 2026-12-04: Notfall-Usecase föderiert, MPI-only-Suchen, POST-only-API über BridgeLink
 

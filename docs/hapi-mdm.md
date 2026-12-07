@@ -83,6 +83,16 @@ MYCHARTLOGIN/WPRINTERNAL/PayerMemberId/FHIR-IDs). Die CEID des
 CDA-Patienten (`LUTLF9V92B76VNP`) stammt von der Produktiv-Site
 `.521` und existiert in der Sandbox erwartungsgemäss nicht.
 
+**Nachtrag 2026-12-07 — CEID-Rotation:** Die Sandbox rotiert die
+CEIDs periodisch; am 07.12. waren **alle** im MPI hinterlegten CEIDs
+veraltet (z. B. Theodore `FHRLKWL8GC2VVFS` → `FHR4M4692FCQ3HQ`).
+Stabil bleiben die EPI/MRN-Identifier (`…737384.0`, `…698084`,
+`…737384.14`). Alle Epic-Quellrecords wurden auf die aktuellen CEIDs
+gebracht und tragen zusätzlich die Epic-FHIR-ID
+(`http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id`) als
+Direktschlüssel; `_find_source_patient` liest damit `Patient/{id}`
+direkt und fällt sonst auf die EPI/MRN-Suche zurück.
+
 Inzwischen sind **alle sieben Epic-Sandbox-Testpatienten** als
 MPI-Identitäten gefüttert und föderiert abrufbar (Stand 03.12.,
 Ressourcen nur aus Epic): Theodore Mychart (Golden 1226, 407),

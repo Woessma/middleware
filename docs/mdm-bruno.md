@@ -189,13 +189,20 @@ JSON-Body (`Content-Type: application/json`), genau **eine** Form:
 
 ```json
 {"family": "Mychart", "given": "Theodore", "birthdate": "1948-07-07"}
-{"identifierSystem": "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100",
- "identifierValue": "FHRCRG935DXX5JK"}
+{"identifierSystem": "urn:oid:1.2.840.114350.1.13.0.1.7.5.737384.0",
+ "identifierValue": "E4007"}
 {"identifier": "urn:oid:2.16.756.5.32|7560528012402"}
 {"sourceUrl": "https://eid.echosos.com/#a=BHKL&b=1&..."}
 {"patientId": "<klinische FHIR-ID>"}
 {"goldenId": "<MPI-Golden-ID>"}
 ```
+
+> **Achtung CEID-Rotation:** Die Epic-Sandbox rotiert die CEIDs
+> (`…688884.100`) periodisch — für Identifier-Beispiele die stabilen
+> EPI/MRN-Systeme (`…737384.0`, `…698084`, `…737384.14`) verwenden.
+> Die Föderation selbst ist seit 2026-12-07 unempfindlich: im MPI
+> hinterlegte Epic-FHIR-IDs (`patient-fhir-id`) dienen als
+> Direktschlüssel, sonst greift der EPI/MRN-Fallback.
 
 Datei-Varianten (QR-Bild/PKPass): Body-Typ **File/Binary** oder
 **Multipart Form** (Feld `file`) — beides funktioniert; der Dispatcher
