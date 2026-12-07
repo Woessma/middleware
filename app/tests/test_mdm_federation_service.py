@@ -7,6 +7,7 @@ from main import app
 from services.fhir_mdm_service import MDM_RECORD_STATUS_SYSTEM
 from services.mdm_federation_service import (
     MDM_SOURCE_TAG_SYSTEM,
+    _find_source_patient,
     federated_patient_everything,
     federated_patient_search,
 )
@@ -20,6 +21,45 @@ def golden(golden_id, **fields):
         "meta": {"tag": [{"system": MDM_RECORD_STATUS_SYSTEM, "code": "GOLDEN_RECORD"}]},
         **fields,
     }
+
+
+class FindSourcePatientDirectIdTests(unittest.TestCase):
+    SOURCE = {
+        "key": "epic",
+        "base": "https://epic.example/R4",
+        "query_systems": ["urn:sys:ceid"],
+        "direct_id_system": "urn:sys:fhir-id",
+    }
+
+    @patch("services.mdm_federation_service.requests.get")
+    def test_direct_id_reads_patient_without_search(self, get):
+        get.return_value = Mock(
+            status_code=200,
+            json=lambda: {"resourceType": "Patient", "id": "abc"},
+        )
+        result = _find_source_patient(
+            self.SOURCE, [{"system": "urn:sys:fhir-id", "value": "abc"}],
+        )
+        self.assertEqual(result, "abc")
+        get.assert_called_once()
+        self.assertIn("/Patient/abc", get.call_args[0][0])
+
+    @patch("services.mdm_federation_service.requests.get")
+    def test_direct_id_miss_falls_back_to_identifier_search(self, get):
+        search = Mock(status_code=200)
+        search.json = lambda: {
+            "entry": [{"resource": {"resourceType": "Patient", "id": "xyz"}}],
+        }
+        get.side_effect = [Mock(status_code=404), search]
+        result = _find_source_patient(
+            self.SOURCE,
+            [
+                {"system": "urn:sys:fhir-id", "value": "gone"},
+                {"system": "urn:sys:ceid", "value": "C1"},
+            ],
+        )
+        self.assertEqual(result, "xyz")
+        self.assertEqual(get.call_count, 2)
 
 
 class FederatedSearchTests(unittest.TestCase):

@@ -42,6 +42,9 @@ EPIC_FALLBACK_SYSTEMS = (
     "urn:oid:1.2.840.114350.1.13.0.1.7.2.698084",
     "urn:oid:1.2.840.114350.1.13.0.1.7.5.737384.14",
 )
+# Epic liefert die eigene FHIR-ID als regulären Identifier aus; im MPI
+# hinterlegt dient sie als Direktschlüssel (Patient/{id}-Read statt Suche).
+EPIC_FHIR_ID_SYSTEM = "http://open.epic.com/FHIR/StructureDefinition/patient-fhir-id"
 VACD_EHR_ID = "urn:che:epr:ch-vacd:ehr-id"
 
 
@@ -78,6 +81,7 @@ def mdm_sources() -> list[dict]:
             "label": "Epic",
             "base": os.getenv("EPIC_FHIR_BASE_URL", ""),
             "query_systems": list(EPIC_CEID_SYSTEMS) + list(EPIC_FALLBACK_SYSTEMS),
+            "direct_id_system": EPIC_FHIR_ID_SYSTEM,
             # Epic kennt kein Patient/$everything (404); Patient/$summary
             # liefert das kuratierte IPS-Dokument (Allergien, Impfungen,
             # Medikation, Probleme) in einem Aufruf. Die registrierten
@@ -249,6 +253,25 @@ def _find_source_patient(
 ) -> str | None:
     wanted = source["query_systems"]
     identifier_keys = {(item["system"], item["value"]) for item in identifiers}
+
+    # Direktschlüssel: quellenlokale FHIR-ID aus dem MPI (z. B. Epic
+    # patient-fhir-id) erspart die Identifier-Suche; bei 404 o. ä. fällt
+    # die Auflösung auf den Suchweg zurück.
+    direct_system = source.get("direct_id_system")
+    if direct_system:
+        for item in identifiers:
+            if item["system"] != direct_system or not item["value"]:
+                continue
+            response = requests.get(
+                f"{source['base'].rstrip('/')}/Patient/{item['value']}",
+                headers=_headers(source),
+                timeout=15,
+            )
+            if response.status_code == 200:
+                resource = response.json()
+                if isinstance(resource, dict) and resource.get("resourceType") == "Patient":
+                    return resource.get("id") or item["value"]
+            break
 
     if source.get("search_by") == "name":
         # Suchweg Name (offener Demoserver); Identitaet wird ueber die
