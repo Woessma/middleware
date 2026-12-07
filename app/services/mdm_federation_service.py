@@ -35,6 +35,13 @@ EPIC_CEID_SYSTEMS = (
     "urn:oid:1.2.840.114350.1.13.521.3.7.3.688884.100",
     "urn:oid:1.2.840.114350.1.13.0.1.7.3.688884.100",
 )
+# Fallback-Systeme: die Epic-Sandbox findet nicht jeden Patienten über
+# die CEID (z. B. Linda Ross), wohl aber über EPI/MRN-Identifier.
+EPIC_FALLBACK_SYSTEMS = (
+    "urn:oid:1.2.840.114350.1.13.0.1.7.5.737384.0",
+    "urn:oid:1.2.840.114350.1.13.0.1.7.2.698084",
+    "urn:oid:1.2.840.114350.1.13.0.1.7.5.737384.14",
+)
 VACD_EHR_ID = "urn:che:epr:ch-vacd:ehr-id"
 
 
@@ -70,7 +77,7 @@ def mdm_sources() -> list[dict]:
             "key": "epic",
             "label": "Epic",
             "base": os.getenv("EPIC_FHIR_BASE_URL", ""),
-            "query_systems": list(EPIC_CEID_SYSTEMS),
+            "query_systems": list(EPIC_CEID_SYSTEMS) + list(EPIC_FALLBACK_SYSTEMS),
             # Epic kennt kein Patient/$everything (404); Patient/$summary
             # liefert das kuratierte IPS-Dokument (Allergien, Impfungen,
             # Medikation, Probleme) in einem Aufruf. Die registrierten
