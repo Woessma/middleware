@@ -1,6 +1,28 @@
 # Backlog
 
-Stand: 2026-11-26
+Stand: 2026-12-08
+
+## SwissHDS Terminology Provider als Remote-Terminology-Service evaluieren
+
+Zentraler CH-Terminologieserver des BAG
+(`https://swisshds.r.c.bag.admin.ch/terminology/fhir`, CH Term); die
+Projectathon-2026-Testfälle ([Wiki Edition 2026](https://github.com/SwissHDS/swiss-hds-terminology-provider/wiki/Edition-2026))
+decken genau unseren VACD-Pfad ab (`$expand`/`$validate-code` auf
+`ch-vacd-vaccines-vs`, `$lookup` Swissmedic, `$translate` SM↔SCT).
+
+- [ ] Zugang klären („Get Access" im Wiki; aus dem LAB aktuell 403 am
+      Azure Application Gateway) — evtl. sind die SwissHDS-Lab-Credentials
+      ([docs/swissHDS/](swissHDS/)) bereits gültig
+- [ ] Bruno-Collection des Projectathons gegen den Server laufen lassen
+      (Validate Setup + term001–term005)
+- [ ] Klinischen HAPI per `hapi.fhir.remote_terminology_service` anbinden
+      und prüfen, ob die ~40 beratenden ValueSet-Warnungen des
+      VACD-`$validate` damit echt validiert werden
+- [ ] `$translate` (ConceptMap `ch-vacd-vaccines-sm-sct-cm`) als Ersatz/
+      Ergänzung der eigenen SM↔SCT-Mappings im Epic→VACD-Konvert bewerten
+- [ ] NICHT: den [SwissHDS-HAPI-Fork](https://github.com/SwissHDS/hapi-fhir)
+      selbst betreiben — öffentliche Entwicklung seit Okt 2026 eingestellt
+      (README-Notice), Dienst konsumieren statt Fork pflegen
 
 ## MDM-Identifier-Übernahme
 
