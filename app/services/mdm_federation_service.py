@@ -25,6 +25,9 @@ from services.fhir_mdm_service import (
     find_linked_golden_id,
     find_mdm_matches,
 )
+from terminology.allergy import ALLERGY_DISPLAY_TRANSLATIONS
+from terminology.cvx import SYSTEM as CVX_SYSTEM, snomed_code_for_cvx
+from terminology.echosos import SNOMED_SYSTEM
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +455,32 @@ def federated_external_resources(patient: dict) -> tuple[list[dict], list[dict]]
     return resources, summary
 
 
+def _vaccine_display_mapping(resource: dict) -> dict | None:
+    if resource.get("resourceType") != "Immunization":
+        return None
+    vaccine_code = resource.get("vaccineCode")
+    if not isinstance(vaccine_code, dict) or not isinstance(vaccine_code.get("coding"), list):
+        return None
+    codings = vaccine_code["coding"]
+    if any(isinstance(coding, dict) and coding.get("system") == SNOMED_SYSTEM for coding in codings):
+        return None
+    cvx_values = [
+        coding.get("code")
+        for coding in codings
+        if isinstance(coding, dict) and coding.get("system") == CVX_SYSTEM
+    ]
+    if not cvx_values or any(
+        not isinstance(code, str) or not code.isascii() or not code.isdigit()
+        for code in cvx_values
+    ):
+        return None
+    cvx_codes = set(cvx_values)
+    snomed_codes = {snomed_code_for_cvx(code) for code in cvx_codes}
+    if None in snomed_codes or len(snomed_codes) != 1:
+        return None
+    return {"cvxCodes": sorted(cvx_codes), "snomedCode": snomed_codes.pop()}
+
+
 def federated_patient_everything(golden_id: str, source_keys: list[str] | None = None) -> dict:
     """Klinische Daten einer Identität aus allen bekannten Quellen."""
     response = requests.get(
@@ -507,11 +536,19 @@ def federated_patient_everything(golden_id: str, source_keys: list[str] | None =
             summary["status"] = f"Fehler: {type(exc).__name__}"
         source_summary.append(summary)
 
+    vaccine_display_mappings = []
+    for index, entry in enumerate(entries):
+        mapping = _vaccine_display_mapping(entry["resource"])
+        if mapping is not None:
+            vaccine_display_mappings.append({"entryIndex": index, **mapping})
+
     return {
         "goldenId": golden_id,
         **_display(records[1] if len(records) > 1 else golden),
         "identifiers": identifiers,
         "sources": source_summary,
+        "allergyDisplayTranslations": ALLERGY_DISPLAY_TRANSLATIONS,
+        "vaccineDisplayMappings": vaccine_display_mappings,
         "bundle": {
             "resourceType": "Bundle",
             "type": "searchset",

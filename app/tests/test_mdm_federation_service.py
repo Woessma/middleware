@@ -9,6 +9,7 @@ from services.mdm_federation_service import (
     EPIC_CEID_SYSTEMS,
     MDM_SOURCE_TAG_SYSTEM,
     _find_source_patient,
+    _vaccine_display_mapping,
     federated_patient_everything,
     federated_patient_search,
 )
@@ -125,6 +126,66 @@ class FederatedSearchTests(unittest.TestCase):
 
 
 class FederatedEverythingTests(unittest.TestCase):
+    def test_vaccine_mapping_requires_unambiguous_curated_cvx_without_snomed(self):
+        cvx = "http://hl7.org/fhir/sid/cvx"
+        snomed = "http://snomed.info/sct"
+
+        def vaccine(*codings):
+            return {"resourceType": "Immunization", "vaccineCode": {"coding": list(codings)}}
+
+        self.assertEqual(
+            _vaccine_display_mapping(vaccine({"system": cvx, "code": "141"})),
+            {"cvxCodes": ["141"], "snomedCode": "346524008"},
+        )
+        self.assertEqual(
+            _vaccine_display_mapping(vaccine(
+                {"system": cvx, "code": "140"}, {"system": cvx, "code": "141"}
+            )),
+            {"cvxCodes": ["140", "141"], "snomedCode": "346524008"},
+        )
+        for codings in (
+            ({"system": cvx, "code": "167"},),
+            ({"system": cvx, "code": "141"}, {"system": cvx, "code": "167"}),
+            ({"system": cvx, "code": "141"}, {"system": cvx, "code": "09"}),
+            ({"system": cvx, "code": "141"}, {"system": snomed, "code": "123"}),
+            ({"system": cvx, "code": ["141"]},),
+        ):
+            with self.subTest(codings=codings):
+                self.assertIsNone(_vaccine_display_mapping(vaccine(*codings)))
+
+    @patch("services.mdm_federation_service._fetch_source_resources")
+    @patch("services.mdm_federation_service._find_source_patient", return_value="synthetic-patient")
+    @patch("services.mdm_federation_service.mdm_sources", return_value=[
+        {"key": "epic", "label": "Epic", "configured": True},
+    ])
+    @patch("services.mdm_federation_service.find_confirmed_patient_source_ids", return_value=[])
+    @patch("services.mdm_federation_service.requests.get")
+    def test_everything_returns_vaccine_mapping_separately_from_original_bundle(
+        self, get, source_ids, sources, find_pat, fetch,
+    ):
+        get.return_value.json.return_value = golden("g1")
+        vaccine_code = {
+            "text": "Original",
+            "coding": [{"system": "http://hl7.org/fhir/sid/cvx", "code": "141"}],
+        }
+        fetch.return_value = [
+            {"resourceType": "Patient", "id": "synthetic-patient"},
+            {"resourceType": "Immunization", "id": "synthetic-vaccine", "vaccineCode": vaccine_code},
+        ]
+
+        result = federated_patient_everything("g1")
+
+        self.assertEqual(result["vaccineDisplayMappings"], [
+            {"entryIndex": 1, "cvxCodes": ["141"], "snomedCode": "346524008"},
+        ])
+        self.assertEqual(result["allergyDisplayTranslations"]["hives"], {
+            "de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria",
+        })
+        self.assertEqual(result["bundle"]["entry"][1]["resource"]["vaccineCode"], vaccine_code)
+        self.assertEqual(vaccine_code["coding"], [
+            {"system": "http://hl7.org/fhir/sid/cvx", "code": "141"},
+        ])
+
     @patch("services.mdm_federation_service._fetch_source_resources")
     @patch("services.mdm_federation_service._find_source_patient")
     @patch("services.mdm_federation_service.find_confirmed_patient_source_ids")

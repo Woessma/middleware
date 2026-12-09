@@ -1,5 +1,12 @@
 """Allergy terminology definitions for CH AllergyIntolerance mapping."""
 
+ALLERGY_DISPLAY_TRANSLATIONS = {
+    "hives": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
+    "nesselsucht": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
+    "iodine": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
+    "jod": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
+}
+
 ALLERGY = {
     "CH_ALLERGY_INTOLERANCE_VALUESET": (
         "http://fhir.ch/ig/ch-term/ValueSet/CHAllergyIntoleranceValueSet"

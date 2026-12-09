@@ -21,12 +21,25 @@ gesammelten Business-Identifier, keine fremden Resource-IDs.
   `meta.tag` (`…/mdm-source|<quelle>`) und aggregiert zu einem
   Searchset; Quellen sind partial-tolerant (Fehler einer Quelle bricht
   nichts ab). Beide Endpunkte Keycloak-geschützt (wie MDM-Review).
+  Die Antwort kann `vaccineDisplayMappings` enthalten: je `entryIndex` im
+  Bundle die vorhandenen `cvxCodes` und einen kuratierten `snomedCode` für
+  die Anzeige. Eine Zuordnung erfolgt nur bei eindeutig gemappten CVX-Codes
+  ohne bereits vorhandenes SNOMED-Coding. Die Bundle-Ressourcen selbst werden
+  dadurch nicht verändert oder gespeichert.
+  `allergyDisplayTranslations` enthält dieselben kuratierten Textzuordnungen
+  wie die EchoSOS-Ansicht für bekannte Allergie- und Reaktionsbezeichnungen.
 
-Die föderierte Patientensuche bietet für medizinische SNOMED-Bezeichnungen
+Die föderierte Patientensuche bietet für medizinische SNOMED- und LOINC-Bezeichnungen
 Deutsch, Englisch, Französisch und Italienisch. Die Oberfläche fragt dafür
 Codes über den konfigurierten Terminologieserver ab; Freitexte und nicht
-verfügbare Übersetzungen bleiben unverändert. Das aggregierte FHIR-Bundle
-bleibt im Original, und der Sprachwechsel schreibt keine Ressourcen.
+verfügbare Übersetzungen bleiben unverändert; die Verfügbarkeit hängt vom
+Terminologieserver und der Sprache ab. Messwerte und Einheiten werden nicht
+übersetzt. Abgeleitete CVX-Zuordnungen werden als allgemeine Zuordnung
+gekennzeichnet; Impfungen aus unterschiedlichen Quellen bleiben getrennt.
+Bekannte Allergie-Reaktionstexte werden wie in EchoSOS übersetzt;
+andere Freitexte bleiben erhalten.
+Das aggregierte FHIR-Bundle bleibt im Original, und der Sprachwechsel schreibt
+keine Ressourcen.
 
 Quellen-Registry: `intern` (FHIR_BASE, `$everything`), `vacd`
 (`VACD_SEND_BASE_URL` bzw. `MDM_SOURCE_VACD_BASE`; der offene

@@ -179,8 +179,8 @@
         <option value="it">Italienisch</option>
       </select>
     </label>
-    <p class="muted">SNOMED-Bezeichnungen werden nach Möglichkeit übersetzt.
-      Freitext und nicht verfügbare Übersetzungen bleiben unverändert;
+    <p class="muted">SNOMED- und LOINC-Bezeichnungen sowie bekannte Allergiebegriffe
+      werden nach Möglichkeit übersetzt. Andere Freitexte und nicht verfügbare Übersetzungen bleiben unverändert;
       das aggregierte FHIR-Bundle bleibt im Original.</p>
     <p id="translation-status" class="status" role="status"></p>
     <p id="fetch-title" class="muted"></p>
@@ -241,31 +241,37 @@
       if (!value || typeof value !== "object") return "";
       const coding = Array.isArray(value.coding) ? value.coding : [];
       for (const item of coding) {
-        if (item?.system !== "http://snomed.info/sct"
-            || typeof item.code !== "string" || !/^[0-9]+$/.test(item.code)) continue;
-        const key = `${outputLanguage.value}:${item.code}`;
+        if (typeof item?.code !== "string") continue;
+        const isSnomed = item.system === "http://snomed.info/sct" && /^[0-9]+$/.test(item.code);
+        const isLoinc = item.system === "http://loinc.org" && /^(?:[0-9]+|L[AP][0-9]+)-[0-9]$/.test(item.code);
+        if (!isSnomed && !isLoinc) continue;
+        const key = JSON.stringify([outputLanguage.value, item.system, item.code]);
         if (translationCache.has(key)) return translationCache.get(key);
-        if (codesToTranslate) codesToTranslate.add(item.code);
+        if (codesToTranslate) {
+          codesToTranslate.set(JSON.stringify([item.system, item.code]), {
+            system: item.system, code: item.code,
+          });
+        }
       }
       return value.text || coding.map(c => c.display || c.code || "")
         .filter(Boolean).join(", ");
     }
 
-    async function lookupSnomedDisplay(code, language) {
+    async function lookupMedicalDisplay(coding, language) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
+        const valueCoding = { ...coding };
+        if (coding.system === "http://snomed.info/sct") {
+          valueCoding.version = "http://snomed.info/sct/2011000195101";
+        }
         const response = await fetch("/terminology/CodeSystem/$lookup", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Accept": "application/fhir+json" },
           body: JSON.stringify({
             resourceType: "Parameters",
             parameter: [
-              { name: "coding", valueCoding: {
-                system: "http://snomed.info/sct",
-                version: "http://snomed.info/sct/2011000195101",
-                code,
-              } },
+              { name: "coding", valueCoding },
               { name: "displayLanguage", valueCode: language },
             ],
           }),
@@ -274,9 +280,24 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = await response.json();
         if (!Array.isArray(payload.parameter)) throw new Error("Ungültige Terminologie-Antwort");
-        return payload.parameter.find(p => p.name === "display" && p.valueString)?.valueString
-          || payload.parameter.find(p => p.name === "name" && p.valueString)?.valueString
-          || null;
+        const display = payload.parameter.find(p => p.name === "display" && p.valueString)?.valueString;
+        if (coding.system === "http://loinc.org") {
+          const noDisplay = payload.parameter.some(p => p.name === "warning"
+            && typeof p.valueString === "string"
+            && /there is no display in the language/i.test(p.valueString));
+          if (noDisplay) {
+            const designations = payload.parameter.filter(p => p.name === "designation"
+              && Array.isArray(p.part)).map(p => ({
+              language: p.part.find(part => part.name === "language")?.valueCode,
+              value: p.part.find(part => part.name === "value")?.valueString,
+            })).filter(d => d.value && (d.language?.toLowerCase() === language
+              || d.language?.toLowerCase().startsWith(`${language}-`)));
+            return designations.find(d => d.value === display)?.value || designations[0]?.value || null;
+          }
+          return display || null;
+        }
+        return display
+          || payload.parameter.find(p => p.name === "name" && p.valueString)?.valueString || null;
       } finally {
         clearTimeout(timeout);
       }
@@ -285,7 +306,7 @@
     async function renderClinicalInLanguage(result, payload) {
       const generation = ++translationGeneration;
       const language = outputLanguage.value;
-      const pending = new Set();
+      const pending = new Map();
       codesToTranslate = pending;
       try {
         renderClinicalView(result, payload);
@@ -297,19 +318,19 @@
         return;
       }
       setStatus(translationStatus, "Medizinische Bezeichnungen werden übersetzt…");
-      const codes = [...pending];
+      const codes = [...pending.values()];
       let next = 0;
       let unavailable = 0;
       const worker = async () => {
         while (generation === translationGeneration && next < codes.length) {
-          const code = codes[next++];
+          const coding = codes[next++];
           try {
-            const display = await lookupSnomedDisplay(code, language);
-            if (display) translationCache.set(`${language}:${code}`, display);
+            const display = await lookupMedicalDisplay(coding, language);
+            if (display) translationCache.set(JSON.stringify([language, coding.system, coding.code]), display);
             else unavailable += 1;
           } catch (error) {
             unavailable += 1;
-            console.warn("SNOMED-Übersetzung nicht verfügbar:", error.message);
+            console.warn("Terminologie-Übersetzung nicht verfügbar:", error.message);
           }
         }
       };
@@ -465,9 +486,16 @@
     }
 
     function renderClinicalView(result, payload) {
-      const resources = (payload.bundle.entry || [])
+      const entries = payload.bundle.entry || [];
+      const resources = entries
         .map(entry => entry.resource).filter(Boolean);
       const byType = type => resources.filter(r => r.resourceType === type);
+      const vaccineMappings = new Map((payload.vaccineDisplayMappings || [])
+        .map(mapping => [entries[mapping.entryIndex]?.resource, mapping]));
+      const allergyTranslations = payload.allergyDisplayTranslations || {};
+      const allergyText = text => typeof text === "string"
+        ? allergyTranslations[text.trim().toLowerCase()]?.[outputLanguage.value] || text
+        : text;
 
       const overview = document.getElementById("fetch-overview");
       overview.innerHTML = "";
@@ -552,14 +580,23 @@
       renderSummaryTable(target, "Allergien und Unverträglichkeiten",
         ["Allergie", "Reaktion", "Kritikalität", "Status", "Quelle"],
         mergeRows(byType("AllergyIntolerance").map(r => {
-          const allergy = codingDisplay(r.code);
+          const allergy = allergyText(codingDisplay(r.code));
           return {
             key: rowKey([allergy]),
             cells: [allergy,
               (r.reaction || []).map(reaction => {
-                const manifestations = (reaction.manifestation || [])
-                  .map(codingDisplay).filter(Boolean).join(", ");
-                return [manifestations, reaction.description, reaction.severity]
+                const concepts = reaction.manifestation || [];
+                const manifestations = concepts
+                  .map(concept => allergyText(codingDisplay(concept))).filter(Boolean).join(", ");
+                const originalLabels = concepts.flatMap(concept => [
+                  concept?.text, ...(Array.isArray(concept?.coding)
+                    ? concept.coding.map(coding => coding?.display) : []),
+                ]).filter(label => typeof label === "string" && label.trim())
+                  .map(label => label.trim().toLowerCase());
+                const description = typeof reaction.description === "string"
+                  && originalLabels.includes(reaction.description.trim().toLowerCase())
+                  ? "" : allergyText(reaction.description);
+                return [manifestations, description, reaction.severity]
                   .filter(Boolean).join(" · ");
               }).filter(Boolean).join("; "),
               r.criticality, codingDisplay(r.clinicalStatus)],
@@ -568,16 +605,22 @@
         })));
 
       renderSummaryTable(target, "Impfungen",
-        ["Datum", "Impfstoff", "Charge", "Autor", "Status", "Quelle"],
-        mergeRows(byType("Immunization").map(r => {
+        ["Datum", "Impfstoff", "Charge", "Autor", "Status", "Quelle", "Zuordnung"],
+        byType("Immunization").map(r => {
           const date = fmtDate(r.occurrenceDateTime || r.recorded);
-          const vaccine = codingDisplay(r.vaccineCode);
-          return {
-            key: rowKey([String(date ?? "").slice(0, 10), vaccine, r.lotNumber]),
-            cells: [date, vaccine, r.lotNumber, resourceAuthor(r), r.status],
-            source: resourceSource(r),
-          };
-        })));
+          const mapping = vaccineMappings.get(r);
+          const vaccineCode = r.vaccineCode || {};
+          const displayConcept = mapping ? {
+            ...vaccineCode,
+            coding: [...(Array.isArray(vaccineCode.coding) ? vaccineCode.coding : []),
+              { system: "http://snomed.info/sct", code: mapping.snomedCode }],
+          } : vaccineCode;
+          const mappingLabel = mapping
+            ? `CVX ${mapping.cvxCodes.join(", ")} → SNOMED ${mapping.snomedCode} (allgemein)`
+            : "";
+          return [date, codingDisplay(displayConcept), r.lotNumber, resourceAuthor(r),
+            r.status, resourceSource(r), mappingLabel];
+        }));
 
       renderSummaryTable(target, "Begegnungen",
         ["Beginn", "Typ", "Autor", "Status", "Quelle"],
@@ -768,8 +811,19 @@
         }));
         if (chartRequest !== chartGeneration) return;
 
+        let entryOffset = 0;
+        const vaccineDisplayMappings = parts.flatMap(part => {
+          const mappings = (part.vaccineDisplayMappings || []).map(mapping => ({
+            ...mapping, entryIndex: mapping.entryIndex + entryOffset,
+          }));
+          entryOffset += (part.bundle?.entry || []).length;
+          return mappings;
+        });
         const payload = {
           sources: parts.flatMap(part => part.sources || []),
+          allergyDisplayTranslations: parts.find(part => part.allergyDisplayTranslations)
+            ?.allergyDisplayTranslations || {},
+          vaccineDisplayMappings,
           bundle: {
             resourceType: "Bundle",
             type: "searchset",

@@ -23,6 +23,7 @@ from services.fhir_mdm_service import (
     FhirMdmLookupError, feed_mdm_demographics, resolve_mdm_clinical_match,
 )
 from services.terminology_service import lookup_display, validate_coding
+from terminology.allergy import ALLERGY_DISPLAY_TRANSLATIONS
 from terminology.echosos import (
     ECHOSOS_ALLERGENS,
     ECHOSOS_ALLERGY_REACTIONS,
@@ -33,13 +34,6 @@ from terminology.snomed import SNOMED_SWISS_EDITION_VERSION
 
 ECHOSOS_HOST = "eid.echosos.com"
 logger = logging.getLogger(__name__)
-_ALLERGY_DISPLAY_TRANSLATIONS = {
-    "hives": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
-    "nesselsucht": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
-    "iodine": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
-    "jod": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
-}
-
 _BINARY_MAGIC_PREFIXES = (b"\x89PNG", b"\xff\xd8\xff", b"PK", b"%PDF")
 
 
@@ -492,7 +486,7 @@ def _fhir_concept_text_in_language(concept, display_cache, language):
 def _allergy_concept_text_in_language(concept, display_cache, language):
     text = _fhir_concept_text_in_language(concept, display_cache, language)
     if text:
-        translations = _ALLERGY_DISPLAY_TRANSLATIONS.get(text.casefold(), {})
+        translations = ALLERGY_DISPLAY_TRANSLATIONS.get(text.casefold(), {})
         return translations.get(language, text)
     return text
 
