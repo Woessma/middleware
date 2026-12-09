@@ -4,7 +4,7 @@ const {resolve} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 
-const html = readFileSync(resolve(__dirname, '../../echosos-poc-notfall-test.html'), 'utf8');
+const html = readFileSync(resolve(__dirname, '../HTML/echosos-poc-notfall-test.html'), 'utf8');
 
 test('manual JSON action is hidden for patient mode and available for EchoSOS input', () => {
   const start = html.indexOf('function updateSubmitState()');

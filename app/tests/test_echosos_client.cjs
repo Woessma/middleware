@@ -4,7 +4,7 @@ const {resolve} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 
-const html = readFileSync(resolve(__dirname, '../../echosos-fhir-test.html'), 'utf8');
+const html = readFileSync(resolve(__dirname, '../HTML/echosos-fhir-test.html'), 'utf8');
 const importCode = html.slice(html.indexOf('async function importEcho(){'),
   html.indexOf('const renderWithMedicationOrder=render;'));
 const validationCode = html.slice(html.indexOf('function isEchoSosUrl(value){'),

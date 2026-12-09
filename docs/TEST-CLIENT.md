@@ -1,5 +1,10 @@
 # FHIR Middleware Test Client
 
+Die HTML-Seiten liegen im Repository unter `app/HTML/`. Ihre bestehenden
+HTTP-URLs bleiben unveraendert; fuer Docker werden sie mit `app/` ins Image
+kopiert. `keycloak-auth.js` bleibt separat und wird unter `/keycloak-auth.js`
+bereitgestellt.
+
 `test-client.html` ist die BridgeLink API Werkbank. Freigeschaltet sind:
 
 | Use Case | Request-Ziel | HAPI-Write |

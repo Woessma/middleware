@@ -548,12 +548,16 @@ def _check_service(url):
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_dashboard():
-    dashboard_path = os.path.join(os.path.dirname(__file__), "admin_dashboard.html")
+    dashboard_path = _html_file("admin_dashboard.html")
     with open(dashboard_path, encoding="utf-8") as dashboard_file:
         return dashboard_file.read()
 
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _html_file(filename):
+    return os.path.join(os.path.dirname(__file__), "HTML", filename)
 
 
 def _app_file(filename):
@@ -589,49 +593,49 @@ def _documentation_file(filename):
 
 @app.get("/test-client.html", response_class=FileResponse)
 def test_client():
-    return FileResponse(_app_file("test-client.html"), media_type="text/html")
+    return FileResponse(_html_file("test-client.html"), media_type="text/html")
 
 
 @app.get("/echosos-fhir-test.html", response_class=FileResponse)
 def echosos_fhir_test():
-    return FileResponse(_app_file("echosos-fhir-test.html"), media_type="text/html")
+    return FileResponse(_html_file("echosos-fhir-test.html"), media_type="text/html")
 
 
 @app.get("/echosos-poc-notfall-test.html", response_class=FileResponse)
 def echosos_poc_notfall_test():
-    return FileResponse(_app_file("echosos-poc-notfall-test.html"), media_type="text/html")
+    return FileResponse(_html_file("echosos-poc-notfall-test.html"), media_type="text/html")
 
 
 @app.get("/qr-reader.html", response_class=FileResponse, include_in_schema=False)
 @app.get("/erezept-reader.html", response_class=FileResponse, include_in_schema=False)
 @app.get("/erezept-emediplan-reader.html", response_class=FileResponse)
 def erezept_emediplan_reader():
-    return FileResponse(_app_file("erezept-emediplan-reader.html"), media_type="text/html")
+    return FileResponse(_html_file("erezept-emediplan-reader.html"), media_type="text/html")
 
 
 @app.get("/fhir-query-client.html", response_class=FileResponse)
 def fhir_query_client():
-    return FileResponse(_app_file("fhir-query-client.html"), media_type="text/html")
+    return FileResponse(_html_file("fhir-query-client.html"), media_type="text/html")
 
 
 @app.get("/oid-assignment.html", response_class=FileResponse, include_in_schema=False)
 def oid_assignment():
-    return FileResponse(_app_file("oid-assignment.html"), media_type="text/html")
+    return FileResponse(_html_file("oid-assignment.html"), media_type="text/html")
 
 
 @app.get("/fhir-patient-duplicate-test.html", response_class=FileResponse)
 def fhir_patient_duplicate_test():
-    return FileResponse(_app_file("fhir-patient-duplicate-test.html"), media_type="text/html")
+    return FileResponse(_html_file("fhir-patient-duplicate-test.html"), media_type="text/html")
 
 
 @app.get("/epic-spital-emediplan-cda.html", response_class=FileResponse)
 def epic_spital_emediplan_cda():
-    return FileResponse(_app_file("epic-spital-emediplan-cda.html"), media_type="text/html")
+    return FileResponse(_html_file("epic-spital-emediplan-cda.html"), media_type="text/html")
 
 
 @app.get("/card-analysis-test.html", response_class=FileResponse)
 def card_analysis_test():
-    return FileResponse(_app_file("card-analysis-test.html"), media_type="text/html")
+    return FileResponse(_html_file("card-analysis-test.html"), media_type="text/html")
 
 
 @app.get("/keycloak-auth.js", response_class=FileResponse)
@@ -641,12 +645,12 @@ def keycloak_auth():
 
 @app.get("/mdm-review.html", response_class=FileResponse, include_in_schema=False)
 def mdm_review_page():
-    return FileResponse(_app_file("mdm-review.html"), media_type="text/html")
+    return FileResponse(_html_file("mdm-review.html"), media_type="text/html")
 
 
 @app.get("/mdm-patient-search.html", response_class=FileResponse, include_in_schema=False)
 def mdm_patient_search_page():
-    return FileResponse(_app_file("mdm-patient-search.html"), media_type="text/html")
+    return FileResponse(_html_file("mdm-patient-search.html"), media_type="text/html")
 
 
 async def _authorize_mdm_review_request(request: Request) -> dict:

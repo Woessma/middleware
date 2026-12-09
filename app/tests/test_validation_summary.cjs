@@ -4,7 +4,7 @@ const {resolve} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 
-const html = readFileSync(resolve(__dirname, '../../test-client.html'), 'utf8');
+const html = readFileSync(resolve(__dirname, '../HTML/test-client.html'), 'utf8');
 function element(tag) {
   return {
     tag, children: [], textContent: '', hidden: false,

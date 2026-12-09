@@ -5,7 +5,7 @@ const {test} = require('node:test');
 const vm = require('node:vm');
 const {gzipSync} = require('node:zlib');
 
-const html = readFileSync(resolve(__dirname, '../../erezept-emediplan-reader.html'), 'utf8');
+const html = readFileSync(resolve(__dirname, '../HTML/erezept-emediplan-reader.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function client(overrides = {}) {

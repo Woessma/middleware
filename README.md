@@ -16,6 +16,7 @@ HAPI FHIR ist die maßgebliche Datenquelle für gespeicherte Ressourcen.
 ## Repository-Struktur
 
 - `app/` — Middleware-Anwendung und Terminologiedaten
+- `app/HTML/` — HTML-Oberflächen der Middleware (Web-URLs bleiben unverändert)
 - `docs/` — Projekt-, API-, Architektur- und Fachdokumentation
 - `bridgelink/` — BridgeLink-Konfiguration und Codevorlagen
 - `husky-validator/` — interner CDA-Validator mit Dokumentation
