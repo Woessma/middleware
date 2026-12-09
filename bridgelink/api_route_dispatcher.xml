@@ -180,6 +180,12 @@ olRouteApply(
             </list>
           </entry>
           <entry>
+            <string>Accept-Language</string>
+            <list>
+              <string>${middlewareAcceptLanguage}</string>
+            </list>
+          </entry>
+          <entry>
             <string>Authorization</string>
             <list>
               <string>${middlewareAuthorization}</string>
@@ -1143,6 +1149,10 @@ return;</undeployScript>
         authorization: olCoreGetHeader(
             source.get(&apos;headers&apos;),
             &apos;Authorization&apos;
+        ),
+        acceptLanguage: olCoreGetHeader(
+            source.get(&apos;headers&apos;),
+            &apos;Accept-Language&apos;
         )
     };
 }</code>
@@ -1223,6 +1233,7 @@ return;</undeployScript>
               <type>FUNCTION</type>
               <code>function olRouteApply(request, target, middlewareBaseUrl, log) {
     target.put(&apos;middlewareAuthorization&apos;, request.authorization);
+    target.put(&apos;middlewareAcceptLanguage&apos;, request.acceptLanguage || &apos;&apos;);
     target.put(&apos;requestBody&apos;, request.body);
     target.put(
         &apos;requestContentType&apos;,
@@ -1409,7 +1420,7 @@ return;</undeployScript>
             path: &apos;/v1/echosos/notfall-logobject&apos;,
             middlewarePath: &apos;/echosos/poc-notfall-logobject&apos;,
             baseUrl: &apos;http://python-middleware:8000&apos;,
-            responseTarget: &apos;none&apos;,
+            responseTarget: &apos;none&apos;, forwardQuery: true,
             logMessage: &apos;EchoSOS Notfall-Logobject (POST)&apos;
         },
         {

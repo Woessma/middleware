@@ -22,6 +22,12 @@ aktuellen Konfiguration oder Tests prüfen.
 - Der POC lädt nach Patientenauswahl automatisch und zeigt während MPI- und
   Aktenabfrage einen unbestimmten Fortschritt mit verstrichener Zeit. Der
   Erzeugen-Button bleibt für EchoSOS-Link-/Dateieingaben erhalten.
+- `POST /v1/echosos/notfall-logobject` nimmt `Accept-Language` entgegen
+  (`de` Standard, `en`, `fr`, `it`); `?language=` bleibt aus
+  Kompatibilitätsgründen und gewinnt vor dem Header, ein ungültiger Query-Wert
+  ergibt HTTP 400, ein unbekannter Header fällt auf `de`. Dispatcher reicht
+  Header und Query weiter (Route mit `forwardQuery`); Middleware neu gebaut,
+  Dispatcher in BridgeLink neu importiert.
 - Medizinische Bezeichnungen werden soweit verfügbar in Deutsch (Standard),
   Englisch, Französisch oder Italienisch über die Schweizer SNOMED-Edition
   aufgelöst; bekannte Allergie-Texte haben eine kleine Anzeigeliste, unbekannte

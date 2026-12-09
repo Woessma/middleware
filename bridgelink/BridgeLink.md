@@ -274,7 +274,12 @@ It contains two functions:
 | POST | `/v1/emediplan/import` | `/emediplan/prepare` | hapi | no |
 | POST | `/v1/emediplan/convert` | `/emediplan/convert` | none | no |
 | POST | `/v1/echosos/resolve` | `/echosos/qr` | hapi | no |
+| POST | `/v1/echosos/notfall-logobject` | `/echosos/poc-notfall-logobject` | none | yes |
 | GET | `/v1/.well-known/jwks.json` | `/.well-known/jwks.json` | none | no |
+
+The `Accept-Language` request header is forwarded to the middleware on every
+route (empty when absent); only the Notfall-Logobject route evaluates it, with
+`?language=` taking precedence.
 
 These are the existing rules, including query omission on eMediplan, EchoSOS
 and JWKS. JWKS clears the body and still uses Destination 10 according to its

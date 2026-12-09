@@ -1210,12 +1210,41 @@ async def echosos_preview(request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+NOTFALL_LANGUAGES = ("de", "en", "fr", "it")
+
+
+def _resolve_notfall_language(request: Request) -> str:
+    """Explicit ?language= (legacy) > Accept-Language header > "de".
+
+    An invalid ?language= is rejected with 400. Accept-Language is only a
+    preference list (browsers send it automatically): unsupported or malformed
+    entries are skipped and fall back to "de".
+    """
+    explicit = request.query_params.get("language")
+    if explicit is not None:
+        if explicit not in NOTFALL_LANGUAGES:
+            raise HTTPException(status_code=400, detail="Unterstützte Sprachen: de, en, fr, it.")
+        return explicit
+    candidates = []
+    for position, part in enumerate(request.headers.get("accept-language", "").split(",")):
+        tag, *params = (item.strip() for item in part.split(";"))
+        quality = 1.0
+        for param in params:
+            if param.lower().startswith("q="):
+                try:
+                    quality = float(param[2:])
+                except ValueError:
+                    quality = 0.0
+        primary = tag.lower().split("-", maxsplit=1)[0]
+        if quality > 0 and primary in NOTFALL_LANGUAGES:
+            candidates.append((-quality, position, primary))
+    return min(candidates)[2] if candidates else "de"
+
+
 @app.post("/echosos/poc-notfall-logobject")
 async def echosos_poc_notfall_logobject(request: Request):
     claims = await _authorize_echosos_read(request)
-    language = request.query_params.get("language", "de")
-    if language not in {"de", "en", "fr", "it"}:
-        raise HTTPException(status_code=400, detail="Unterstützte Sprachen: de, en, fr, it.")
+    language = _resolve_notfall_language(request)
     is_patient_selection = (
         request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
         == "application/json"
@@ -1431,7 +1460,7 @@ async def _notfall_chart_response(logobject: dict, patient_id: str, request: Req
     try:
         enriched = await run_in_threadpool(
             enrich_poc_notfall_logobject, logobject, {}, bundle,
-            request.query_params.get("language", "de"),
+            _resolve_notfall_language(request),
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.warning("EchoSOS FHIR data could not be merged: %s", exc)
@@ -1503,7 +1532,7 @@ async def _notfall_logobject_from_criteria(
         raise HTTPException(status_code=404, detail="Kein Patient im MPI gefunden.")
     if clinical is None:
         result = await _external_only_logobject(
-            logobject, results[0]["goldenId"], request.query_params.get("language", "de")
+            logobject, results[0]["goldenId"], _resolve_notfall_language(request)
         )
         if isinstance(result, dict):
             return JSONResponse(result, headers={"Cache-Control": "no-store"})

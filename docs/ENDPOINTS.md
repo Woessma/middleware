@@ -622,9 +622,15 @@ optional lesend aus FHIR. FHIR-Medikationen werden nur mit `status: active`
 Sammlungen leer. `createdAt` ist das UTC-Datum der Erzeugung. Es erfolgen keine
 FHIR- oder BridgeLink-Schreibzugriffe; `/echosos/qr` ist deaktiviert (HTTP 410).
 
-Direkt an der Middleware wählt der optionale Query-Parameter `language` die
-Sprache medizinischer Bezeichnungen: `de` (Standard), `en`, `fr` oder `it`;
-andere Werte liefern HTTP 400. SNOMED-CT-Displays werden nach Möglichkeit über
+Die Sprache medizinischer Bezeichnungen wird über `Accept-Language` oder den
+Query-Parameter `language` gewählt: `de` (Standard), `en`, `fr` oder `it`.
+Priorität: ein gesetzter `?language=` (Kompatibilität, explizit) gewinnt vor
+dem Header; ein ungültiger Query-Wert liefert HTTP 400. Ohne Query wird
+`Accept-Language` nach q-Werten ausgewertet (`fr-CH` → `fr`); nicht
+unterstützte oder fehlerhafte Einträge werden übersprungen und führen nie zu
+einem Fehler, sondern bei fehlendem Treffer zu `de`. BridgeLink
+(`POST /v1/echosos/notfall-logobject`) reicht Header und Query an die
+Middleware weiter. SNOMED-CT-Displays werden nach Möglichkeit über
 die Schweizer Edition des konfigurierten Terminologieservers aufgelöst.
 Freitext und nicht verfügbare Übersetzungen bleiben erhalten. Die Testseite
 zeigt einen unbestimmten Fortschrittsbalken mit verstrichener Zeit, keine

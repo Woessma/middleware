@@ -235,6 +235,44 @@ class EchoSosFhirProxyTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 400)
 
+    def test_poc_accept_language_priority_and_fallbacks(self):
+        cases = (
+            ({"Accept-Language": "fr"}, None, "fr"),
+            ({"Accept-Language": "it-CH,en;q=0.5"}, None, "it"),
+            ({"Accept-Language": "es,en;q=0.8,fr;q=0.9"}, None, "fr"),
+            ({"Accept-Language": "fr;q=0,en;q=0.1"}, None, "en"),
+            ({"Accept-Language": "es,*"}, None, "de"),
+            ({"Accept-Language": "garbage;q=x,,;"}, None, "de"),
+            ({}, None, "de"),
+            ({"Accept-Language": "fr"}, "en", "en"),
+        )
+        bundle = {"entry": [{"resource": {"resourceType": "Patient", "id": "p1"}}]}
+        for header, query, expected in cases:
+            with self.subTest(header=header, query=query):
+                with (
+                    patch("main.authorize_echosos"),
+                    patch("main._load_echosos_mdm_chart", return_value=bundle),
+                    patch("main._extend_chart_with_federation", return_value=[]),
+                    patch("main.enrich_poc_notfall_logobject",
+                          side_effect=lambda lo, p, b, lang: lo) as enrich,
+                ):
+                    response = self.client.post(
+                        "/echosos/poc-notfall-logobject",
+                        params={"language": query} if query else None,
+                        json={"patientId": "p1"}, headers={**self.headers, **header},
+                    )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(enrich.call_args.args[3], expected)
+
+    def test_poc_invalid_query_language_wins_over_valid_header(self):
+        with patch("main.authorize_echosos"):
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject", params={"language": "es"},
+                json={"patientId": "p1"},
+                headers={**self.headers, "Accept-Language": "fr"},
+            )
+        self.assertEqual(response.status_code, 400)
+
     def test_poc_qr_selections_use_requested_language_without_patient_match(self):
         with (
             patch("main.authorize_echosos"),
