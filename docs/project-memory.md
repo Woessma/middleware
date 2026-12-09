@@ -1,6 +1,6 @@
 # BridgeLink - Project Memory
 
-Stand: 2026-12-07
+Stand: 2026-12-09
 
 ## Verwendung
 
@@ -11,6 +11,26 @@ API-Verträge [ENDPOINTS](ENDPOINTS.md) und für MDM-Verhalten
 [HAPI MDM](hapi-mdm.md). Ältere Einträge nur heranziehen, wenn sie für die
 konkrete Aufgabe relevant sind; Betriebsangaben vor einer Änderung anhand der
 aktuellen Konfiguration oder Tests prüfen.
+
+## 2026-12-09: MPI-Quellenlabel und mehrsprachiges POC-Logobject
+
+- Die MPI-Suchergebnisanzeige unterscheidet einen im Datensatz vorhandenen
+  Epic-CEID-Identifier (`Epic_CEID`) vom späteren Epic-Abrufstatus; das Label
+  allein bestätigt keine klinische Datenverfügbarkeit.
+- Die Inhaltsbreite der zwölf HTML-Seiten wurde auf maximal 1800 px erweitert;
+  vorhandene mobile Breakpoints bleiben erhalten.
+- Der POC lädt nach Patientenauswahl automatisch und zeigt während MPI- und
+  Aktenabfrage einen unbestimmten Fortschritt mit verstrichener Zeit. Der
+  Erzeugen-Button bleibt für EchoSOS-Link-/Dateieingaben erhalten.
+- Medizinische Bezeichnungen werden soweit verfügbar in Deutsch (Standard),
+  Englisch, Französisch oder Italienisch über die Schweizer SNOMED-Edition
+  aufgelöst; bekannte Allergie-Texte haben eine kleine Anzeigeliste, unbekannte
+  Freitexte bleiben erhalten. Schema und FHIR-Codes bleiben unverändert.
+- Middleware-Image neu gebaut und gestartet. Validierung: 77 EchoSOS-, 14 MDM-
+  und 12 Terminologie-Python-Tests sowie vier JavaScript-Clienttests
+  erfolgreich; MDM-Tests mit deaktivierter Epic-Konfiguration, Browserprüfung
+  mit synthetischen Daten. Ein synthetischer SNOMED-Code wurde in allen vier
+  Sprachen am konfigurierten Terminologieserver geprüft.
 
 ## 2026-12-07: Epic-CEID-Rotation entdeckt, FHIR-ID als Direktschlüssel, MPI-Datenabgleich
 

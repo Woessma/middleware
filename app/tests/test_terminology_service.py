@@ -4,12 +4,40 @@ from unittest.mock import Mock, patch
 from services.terminology_service import (
     call_terminology_operation,
     enrich_bundle_terminology,
+    lookup_display,
     validate_bundle_terminology,
     validate_coding,
 )
+from terminology.snomed import SNOMED_SWISS_EDITION_VERSION
 
 
 class TerminologyServiceTests(unittest.TestCase):
+    @patch("services.terminology_service.requests.post")
+    def test_lookup_requests_swiss_edition_display_language(self, mock_post):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "resourceType": "Parameters",
+            "parameter": [{"name": "display", "valueString": "Asthma bronchiale"}],
+        }
+        mock_post.return_value = response
+        coding = {
+            "system": "http://snomed.info/sct",
+            "version": SNOMED_SWISS_EDITION_VERSION,
+            "code": "195967001",
+        }
+
+        result = lookup_display(coding, display_language="de")
+
+        self.assertEqual(result, {"status": "enriched", "display": "Asthma bronchiale"})
+        self.assertEqual(
+            mock_post.call_args.kwargs["json"]["parameter"],
+            [
+                {"name": "coding", "valueCoding": coding},
+                {"name": "displayLanguage", "valueCode": "de"},
+            ],
+        )
+
     @patch("services.terminology_service.validate_coding")
     def test_validates_each_bundle_coding_only_once(self, mock_validate):
         mock_validate.return_value = {"status": "validated", "result": {}}

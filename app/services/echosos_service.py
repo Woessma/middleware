@@ -5,9 +5,11 @@ import hashlib
 import html
 import io
 import json
+import logging
 import re
 import zipfile
 from datetime import datetime, timezone
+from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
@@ -20,15 +22,23 @@ from services.patient_service import warn_if_external_patient_duplicate
 from services.fhir_mdm_service import (
     FhirMdmLookupError, feed_mdm_demographics, resolve_mdm_clinical_match,
 )
-from services.terminology_service import validate_coding
+from services.terminology_service import lookup_display, validate_coding
 from terminology.echosos import (
     ECHOSOS_ALLERGENS,
     ECHOSOS_ALLERGY_REACTIONS,
     ECHOSOS_MEDICAL_HISTORY,
     SNOMED_SYSTEM,
 )
+from terminology.snomed import SNOMED_SWISS_EDITION_VERSION
 
 ECHOSOS_HOST = "eid.echosos.com"
+logger = logging.getLogger(__name__)
+_ALLERGY_DISPLAY_TRANSLATIONS = {
+    "hives": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
+    "nesselsucht": {"de": "Nesselsucht", "en": "Hives", "fr": "Urticaire", "it": "Orticaria"},
+    "iodine": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
+    "jod": {"de": "Jod", "en": "Iodine", "fr": "Iode", "it": "Iodio"},
+}
 
 _BINARY_MAGIC_PREFIXES = (b"\x89PNG", b"\xff\xd8\xff", b"PK", b"%PDF")
 
@@ -319,7 +329,7 @@ def parse_echosos_data(url, page_html=""):
     }
 
 
-def to_poc_notfall_logobject(data):
+def to_poc_notfall_logobject(data, language="de"):
     emergency_contacts = []
     for contact in data.get("emergency_contacts", []):
         name_parts = contact.get("name", "").split(maxsplit=1)
@@ -347,7 +357,7 @@ def to_poc_notfall_logobject(data):
     else:
         medications = data.get("medication_selections", [])
 
-    return {
+    result = {
         "createdAt": datetime.now(timezone.utc).date().isoformat(),
         "personal": {
             "firstName": data.get("given") or None,
@@ -389,6 +399,35 @@ def to_poc_notfall_logobject(data):
             "dependentsCaregiver": None,
         },
     }
+    if language != "de":
+        display_cache = {}
+
+        def selection_display(label, coding):
+            if not isinstance(coding, dict) or not coding.get("code"):
+                return label
+            return _fhir_concept_text_in_language(
+                {"text": label, "coding": [coding]}, display_cache, language
+            )
+
+        medical = result["medical"]
+        medical["preExistingConditions"] = [
+            selection_display(label, ECHOSOS_MEDICAL_HISTORY.get(label))
+            for label in medical["preExistingConditions"]
+        ]
+        allergens = {
+            label: coding
+            for group in ECHOSOS_ALLERGENS.values()
+            for label, coding in group.items()
+        }
+        for allergy in medical["allergies"]:
+            substance = allergy["substance"]
+            reaction = allergy["reaction"]
+            allergy["substance"] = selection_display(substance, allergens.get(substance))
+            if reaction:
+                allergy["reaction"] = selection_display(
+                    reaction, ECHOSOS_ALLERGY_REACTIONS.get(reaction)
+                )
+    return result
 
 
 def _fhir_concept_text(concept):
@@ -404,6 +443,58 @@ def _fhir_concept_text(concept):
             if isinstance(display, str) and display.strip():
                 return display.strip()
     return None
+
+
+@lru_cache(maxsize=2048)
+def _snomed_display(code, language):
+    result = lookup_display(
+        {
+            "system": SNOMED_SYSTEM,
+            "version": SNOMED_SWISS_EDITION_VERSION,
+            "code": code,
+        },
+        display_language=language,
+        timeout=8,
+    )
+    return result.get("display") if result.get("status") == "enriched" else None
+
+
+def _fhir_concept_text_in_language(concept, display_cache, language):
+    if not isinstance(concept, dict):
+        return None
+    codings = concept.get("coding", [])
+    for coding in codings if isinstance(codings, list) else []:
+        if (
+            not isinstance(coding, dict)
+            or coding.get("system") != SNOMED_SYSTEM
+            or not isinstance(coding.get("code"), str)
+            or not coding["code"].isascii()
+            or not coding["code"].isdigit()
+        ):
+            continue
+        code = coding["code"]
+        if code not in display_cache:
+            try:
+                display_cache[code] = _snomed_display(code, language)
+            except requests.RequestException as exc:
+                logger.warning(
+                    "Swiss SNOMED %s display lookup failed for code %s: %s",
+                    language,
+                    code,
+                    type(exc).__name__,
+                )
+                display_cache[code] = None
+        if display_cache[code]:
+            return display_cache[code]
+    return _fhir_concept_text(concept)
+
+
+def _allergy_concept_text_in_language(concept, display_cache, language):
+    text = _fhir_concept_text_in_language(concept, display_cache, language)
+    if text:
+        translations = _ALLERGY_DISPLAY_TRANSLATIONS.get(text.casefold(), {})
+        return translations.get(language, text)
+    return text
 
 
 def _fhir_concept_codes(concept):
@@ -451,7 +542,7 @@ def _fhir_name_parts(name):
     return parts[0] if parts else None, parts[1] if len(parts) > 1 else None
 
 
-def enrich_poc_notfall_logobject(logobject, patient, bundle):
+def enrich_poc_notfall_logobject(logobject, patient, bundle, language="de"):
     result = copy.deepcopy(logobject)
     entries = bundle.get("entry", []) if isinstance(bundle, dict) else []
     resources = [
@@ -553,12 +644,15 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
     diagnosis_values = result["medical"]["diagnosesFreeText"]
     allergies = result["medical"]["allergies"]
     medications = result["medical"]["medications"]
+    display_cache = {}
     medication_names = {
-        f"Medication/{resource['id']}": _fhir_concept_text(resource.get("code"))
+        f"Medication/{resource['id']}": _fhir_concept_text_in_language(
+            resource.get("code"), display_cache, language
+        )
         for resource in resources
         if resource.get("resourceType") == "Medication"
         and resource.get("id")
-        and _fhir_concept_text(resource.get("code"))
+        and _fhir_concept_text_in_language(resource.get("code"), display_cache, language)
     }
     organ_donor_values = set()
 
@@ -566,7 +660,7 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
         resource_type = resource.get("resourceType")
         if resource_type == "Condition":
             code = resource.get("code") or {}
-            text = _fhir_concept_text(code)
+            text = _fhir_concept_text_in_language(code, display_cache, language)
             if text:
                 target = condition_values if code.get("coding") else diagnosis_values
                 _append_unique(target, text)
@@ -576,7 +670,7 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
             medication = resource.get("medicationCodeableConcept") or {}
             reference = resource.get("medicationReference") or {}
             text = (
-                _fhir_concept_text(medication)
+                _fhir_concept_text_in_language(medication, display_cache, language)
                 or reference.get("display")
                 or medication_names.get(reference.get("reference"))
             )
@@ -598,13 +692,18 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
             code = resource.get("code") or {}
             if "716186003" in _fhir_concept_codes(code):
                 continue
-            substance = _fhir_concept_text(code)
+            substance = _allergy_concept_text_in_language(code, display_cache, language)
             if not substance:
                 continue
             reactions = []
             for reaction in resource.get("reaction") or []:
                 for manifestation in reaction.get("manifestation") or []:
-                    _append_unique(reactions, _fhir_concept_text(manifestation))
+                    _append_unique(
+                        reactions,
+                        _allergy_concept_text_in_language(
+                            manifestation, display_cache, language
+                        ),
+                    )
             reaction_text = "; ".join(reactions) or None
             matching = next(
                 (
@@ -621,7 +720,9 @@ def enrich_poc_notfall_logobject(logobject, patient, bundle):
             codes = _fhir_concept_codes(resource.get("code"))
             if BLOOD_GROUP_LOINC in codes and result["medical"]["bloodGroup"] is None:
                 result["medical"]["bloodGroup"] = (
-                    _fhir_concept_text(resource.get("valueCodeableConcept"))
+                    _fhir_concept_text_in_language(
+                        resource.get("valueCodeableConcept"), display_cache, language
+                    )
                     or resource.get("valueString")
                 )
             if "82810-3" in codes and result["medical"]["pregnancy"] is None:

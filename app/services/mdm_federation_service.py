@@ -160,6 +160,7 @@ def _sources_for(identifiers: list[dict]) -> list[dict]:
     result = []
     for source in mdm_sources():
         wanted = source["query_systems"]
+        label = source["label"]
         if wanted is None:
             # intern: nicht raten, sondern wirklich auf dem klinischen
             # Server nachschauen — der MPI kennt auch Identitaeten ohne
@@ -173,10 +174,12 @@ def _sources_for(identifiers: list[dict]) -> list[dict]:
                     known = True
         else:
             known = bool(systems.intersection(wanted))
+            if source["key"] == "epic" and systems.intersection(EPIC_CEID_SYSTEMS):
+                label = "Epic_CEID"
         result.append(
             {
                 "key": source["key"],
-                "label": source["label"],
+                "label": label,
                 "configured": source["configured"],
                 "known": known and source["configured"],
             }

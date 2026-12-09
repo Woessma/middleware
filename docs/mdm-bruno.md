@@ -149,6 +149,10 @@ Beide Endpunkte laufen über die Middleware (Keycloak-Bearer wie oben):
   → aggregiertes Bundle; jede Ressource trägt
   `meta.tag` mit System `…/NamingSystem/mdm-source` und der Quelle.
 
+Das Suchlabel `Epic_CEID` weist auf einen im MPI gefundenen Epic-CEID-
+Identifier hin; es ist keine Prüfung der Datenverfügbarkeit in Epic. Der
+Quellenstatus beim anschliessenden Abruf zeigt das tatsächliche Ergebnis.
+
 ## cURL-Alternative
 
 ```bash
@@ -215,3 +219,6 @@ Antworten: `200` Logobject (+`X-MDM-Sources`), `404` kein MPI-Treffer
 mehrdeutig (bei QR/sourceUrl mit Review-Payload), `400`
 Kriterienfehler. Alternativ direkt an die Middleware:
 `POST https://middleware.local.omnilink.ch/echosos/poc-notfall-logobject`.
+Direkt an der Middleware kann `language` die Ausgabesprache medizinischer
+Bezeichnungen wählen: `de` (Standard), `en`, `fr` oder `it`, z. B.
+`?language=fr`. Freitexte und nicht verfügbare Übersetzungen bleiben erhalten.

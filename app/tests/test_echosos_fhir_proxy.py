@@ -84,6 +84,10 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertIn("EchoSOS-Eingabe", response.text)
         self.assertIn("sourceFile", response.text)
         self.assertIn("POC-JSON erzeugen", response.text)
+        self.assertIn('id="request-progress"', response.text)
+        self.assertIn('id="request-progress-label"', response.text)
+        self.assertIn("function selectPatientAndLoad", response.text)
+        self.assertIn("$('submit').hidden = patientMode;", response.text)
 
     def test_poc_search_resolves_mpi_results_to_clinical_records(self):
         results = [
@@ -190,6 +194,61 @@ class EchoSosFhirProxyTests(unittest.TestCase):
         self.assertEqual(response.json()["personal"]["lastName"], "Extern")
         self.assertEqual(everything.call_args.args[0], "g2")
         self.assertNotIn("intern", everything.call_args.args[1])
+
+    def test_poc_language_reaches_all_chart_paths_and_rejects_invalid_values(self):
+        condition = {"resourceType": "Condition", "code": {
+            "text": "source",
+            "coding": [{"system": "http://snomed.info/sct", "code": "195967001"}],
+        }}
+        bundle = {"entry": [
+            {"resource": {"resourceType": "Patient", "id": "p1"}},
+            {"resource": condition},
+        ]}
+        payload = {"bundle": bundle, "sources": []}
+        results = [{"goldenId": "g1", "identifiers": []}]
+        with (
+            patch("main.authorize_echosos"),
+            patch("main._load_echosos_mdm_chart", return_value=bundle),
+            patch("main._extend_chart_with_federation", return_value=[]),
+            patch("main.federated_patient_everything", return_value=payload),
+            patch("main.federated_patient_search", return_value=results),
+            patch("main.find_clinical_by_identity", return_value=None),
+            patch("services.echosos_service._snomed_display",
+                  side_effect=lambda code, language: f"display-{language}"),
+        ):
+            for language, body in (
+                ("de", {"patientId": "p1"}),
+                ("en", {"goldenId": "g1"}),
+                ("fr", {"identifier": "urn:test|1"}),
+            ):
+                with self.subTest(language=language):
+                    response = self.client.post(
+                        "/echosos/poc-notfall-logobject",
+                        params={"language": language}, json=body, headers=self.headers,
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["medical"]["preExistingConditions"],
+                                     [f"display-{language}"])
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject",
+                params={"language": "es"}, json={"patientId": "p1"}, headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 400)
+
+    def test_poc_qr_selections_use_requested_language_without_patient_match(self):
+        with (
+            patch("main.authorize_echosos"),
+            patch("main.federated_patient_search", return_value=[]),
+            patch("services.echosos_service._snomed_display", return_value="asma") as lookup,
+        ):
+            response = self.client.post(
+                "/echosos/poc-notfall-logobject", params={"language": "it"},
+                content="https://eid.echosos.com/#d=B&f=Eva&g=fGBP&l=Beispiel",
+                headers={**self.headers, "Content-Type": "text/plain"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["medical"]["preExistingConditions"], ["asma"])
+        lookup.assert_called_once_with("195967001", "it")
 
     def test_poc_logobject_rejects_both_or_no_selection_ids(self):
         with patch("main.authorize_echosos"):

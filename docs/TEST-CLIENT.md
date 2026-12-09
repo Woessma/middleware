@@ -535,13 +535,13 @@ ausdruecklich vom bereits erfolgreichen Import unterschieden.
 Die separate Testoberflaeche `echosos-poc-notfall-test.html` bietet zwei
 getrennte Wege:
 
-- **FHIR-Patient suchen:** `GET /echosos/poc-notfall-patients` durchsucht den lokalen
-  HAPI wie im Dubletten-Test per Identifier-System/Wert oder Nachname,
-  Vorname und Geburtsdatum. Bestätigt verknüpfte Treffer erscheinen einmal
-  unter ihrem Golden Patient. Nach expliziter Auswahl sendet die Seite
-  `{"patientId":"<FHIR-ID>"}` an `POST /echosos/poc-notfall-logobject`; das
-  Logobject entsteht aus der MDM-Akte des Golden Patient und seiner
-  bestätigten Quellen.
+- **FHIR-Patient suchen:** `GET /echosos/poc-notfall-patients` sucht über den
+  MPI per Identifier-System/Wert oder Nachname, Vorname und Geburtsdatum.
+  Bestätigt verknüpfte Treffer erscheinen einmal unter ihrem Golden Patient.
+  Ein eindeutiger Treffer wird automatisch gewählt; bei mehreren Treffern
+  startet die Auswahl den Abruf. Die Seite sendet `{"patientId":"<FHIR-ID>"}`
+  oder für rein externe Identitäten `{"goldenId":"<MPI-ID>"}` an
+  `POST /echosos/poc-notfall-logobject`.
 - **EchoSOS verwenden:** EchoSOS-Link, QR-Bild oder PKPass werden direkt an
   `POST /echosos/poc-notfall-logobject` gesendet. Der Endpoint dekodiert die
   EchoSOS-Daten und ergänzt sie bei eindeutiger Übereinstimmung optional
@@ -550,6 +550,12 @@ getrennte Wege:
   nach unabhängiger Identitätsprüfung bestätigt werden. FHIR-Fehler werden angezeigt.
 
 Beide Wege sind schreibfrei: Es gibt keinen HAPI- oder BridgeLink-Write.
+Für medizinische Bezeichnungen stehen Deutsch (Standard), Englisch,
+Französisch und Italienisch zur Auswahl. Beim Patientenabruf wird die Antwort
+nach einem Sprachwechsel automatisch neu geladen; bei EchoSOS-Link oder Datei
+ist erneutes Erzeugen nötig. Nicht übersetzbare Freitexte bleiben unverändert.
+Der Antwortbereich zeigt während der Abfrage einen unbestimmten Fortschritt
+und die verstrichene Zeit; ein Quellenstatus ist erst nach Abschluss verfügbar.
 FHIR-Medikationen werden nur bei `status: active` ausgegeben; abgeschlossene,
 pausierte oder Status-unbekannte Eintraege erscheinen nicht als aktuelle
 Medikation.

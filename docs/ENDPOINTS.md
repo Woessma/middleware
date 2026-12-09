@@ -611,16 +611,24 @@ der Terminology-Service validiert zusaetzlich die von ihm unterstuetzten Codes.
 | Direkt an die Middleware | `POST` | `https://middleware.local.omnilink.ch/echosos/qr` | FHIR-Bundle mit `type: transaction`, noch ohne Write |
 | Same-Origin-FHIR-Leseproxy | `GET` | `/echosos/fhir/Patient`, `/echosos/fhir/Patient/{id}` oder `/echosos/fhir/Patient/{id}/$everything` | Leitet authentifizierte Patient-Lesezugriffe an `FHIR_BASE` weiter |
 
-Die POC-Testseite bietet zwei schreibfreie Wege: lokale FHIR-Patientensuche per
-Identifier oder Name/Geburtsdatum mit expliziter Auswahl; oder EchoSOS-Link,
-QR-Bild beziehungsweise PKPass. Der Patient-Weg liest
-`Patient/{id}/$everything`. Der EchoSOS-Weg erstellt das Logobject aus den
-EchoSOS-Daten und ergänzt bei eindeutiger Übereinstimmung optional lesend aus
-FHIR. FHIR-Medikationen werden nur mit `status: active` in die Medikamentenliste
+Die POC-Testseite bietet zwei schreibfreie Wege: Patientensuche über den MPI
+per Identifier oder Name/Geburtsdatum; oder EchoSOS-Link, QR-Bild
+beziehungsweise PKPass. Ein eindeutiger Treffer oder die manuelle Auswahl
+startet den Logobject-Abruf automatisch; externe Identitäten ohne klinischen
+FHIR-Datensatz werden über ihre Golden-ID abgerufen. Der EchoSOS-Weg erstellt
+das Logobject aus den EchoSOS-Daten und ergänzt bei eindeutiger Übereinstimmung
+optional lesend aus FHIR. FHIR-Medikationen werden nur mit `status: active`
 übernommen. Nicht ableitbare Einzelwerte bleiben `null`, nicht verfügbare
 Sammlungen leer. `createdAt` ist das UTC-Datum der Erzeugung. Es erfolgen keine
-FHIR- oder BridgeLink-Schreibzugriffe; der bestehende FHIR-Importvertrag über
-`/echosos/qr` bleibt unverändert.
+FHIR- oder BridgeLink-Schreibzugriffe; `/echosos/qr` ist deaktiviert (HTTP 410).
+
+Direkt an der Middleware wählt der optionale Query-Parameter `language` die
+Sprache medizinischer Bezeichnungen: `de` (Standard), `en`, `fr` oder `it`;
+andere Werte liefern HTTP 400. SNOMED-CT-Displays werden nach Möglichkeit über
+die Schweizer Edition des konfigurierten Terminologieservers aufgelöst.
+Freitext und nicht verfügbare Übersetzungen bleiben erhalten. Die Testseite
+zeigt einen unbestimmten Fortschrittsbalken mit verstrichener Zeit, keine
+geschätzten Prozentwerte. Details: [EchoSOS zu FHIR](echosos-fhir.md).
 
 Die Middleware dekodiert den EchoSOS-QR beziehungsweise die PKPass-Datei,
 gleicht den Patienten ab und erstellt das Transaction-Bundle. BridgeLink

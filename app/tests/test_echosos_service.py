@@ -255,6 +255,146 @@ class EchoSosServiceTests(unittest.TestCase):
         self.assertTrue(result["provision"]["hasDependents"])
         self.assertTrue(result["implants"]["insulinPump"])
 
+    @patch("services.echosos_service._snomed_display", return_value="Asthma bronchiale")
+    def test_poc_logobject_uses_german_snomed_display_without_changing_fhir_source(self, lookup):
+        bundle = {
+            "entry": [{
+                "resource": {
+                    "resourceType": "Condition",
+                    "code": {
+                        "coding": [{
+                            "system": SNOMED_SYSTEM,
+                            "code": "195967001",
+                            "display": "Asthma",
+                        }],
+                        "text": "Asthma",
+                    },
+                },
+            }],
+        }
+
+        result = enrich_poc_notfall_logobject(
+            to_poc_notfall_logobject({}), {}, bundle,
+        )
+
+        self.assertEqual(
+            result["medical"]["preExistingConditions"],
+            ["Asthma bronchiale"],
+        )
+        self.assertEqual(bundle["entry"][0]["resource"]["code"]["text"], "Asthma")
+        lookup.assert_called_once_with("195967001", "de")
+
+    @patch("services.echosos_service._snomed_display", return_value="Penicillinallergie")
+    def test_poc_logobject_localizes_allergies_and_known_text_labels(self, lookup):
+        bundle = {
+            "entry": [
+                {"resource": {
+                    "resourceType": "AllergyIntolerance",
+                    "code": {
+                        "coding": [{
+                            "system": SNOMED_SYSTEM,
+                            "code": "91936005",
+                            "display": "Allergy to penicillin",
+                        }],
+                        "text": "Allergy to penicillin",
+                    },
+                    "reaction": [{
+                        "manifestation": [{
+                            "coding": [{
+                                "system": SNOMED_SYSTEM,
+                                "code": "Hives",
+                                "display": "Hives",
+                            }],
+                            "text": "Hives",
+                        }],
+                    }],
+                }},
+                {"resource": {
+                    "resourceType": "AllergyIntolerance",
+                    "code": {"text": "Iodine"},
+                }},
+            ],
+        }
+
+        result = enrich_poc_notfall_logobject(
+            to_poc_notfall_logobject({}), {}, bundle,
+        )
+
+        self.assertEqual(
+            result["medical"]["allergies"],
+            [
+                {"substance": "Penicillinallergie", "reaction": "Nesselsucht"},
+                {"substance": "Jod", "reaction": None},
+            ],
+        )
+        self.assertEqual(bundle["entry"][0]["resource"]["code"]["text"], "Allergy to penicillin")
+        lookup.assert_called_once_with("91936005", "de")
+
+    @patch("services.echosos_service._snomed_display")
+    def test_poc_displays_selected_language_and_preserves_unknown_text(self, lookup):
+        displays = {"de": "Asthma bronchiale", "en": "Asthma", "fr": "asthme", "it": "asma"}
+        lookup.side_effect = lambda code, language: displays[language] if code == "195967001" else None
+        bundle = {"entry": [
+            {"resource": {"resourceType": "Condition", "code": {
+                "text": "Source asthma",
+                "coding": [{"system": SNOMED_SYSTEM, "code": "195967001"}],
+            }}},
+            {"resource": {"resourceType": "Condition", "code": {
+                "text": "Free text",
+                "coding": [{"system": SNOMED_SYSTEM, "code": "999999"}],
+            }}},
+            {"resource": {"resourceType": "AllergyIntolerance", "code": {"text": "Iodine"},
+                          "reaction": [{"manifestation": [{"text": "Hives"}]}]}},
+        ]}
+        allergy_displays = {
+            "de": ("Jod", "Nesselsucht"), "en": ("Iodine", "Hives"),
+            "fr": ("Iode", "Urticaire"), "it": ("Iodio", "Orticaria"),
+        }
+        for language, display in displays.items():
+            with self.subTest(language=language):
+                result = enrich_poc_notfall_logobject(
+                    to_poc_notfall_logobject({}), {}, bundle, language,
+                )
+                self.assertEqual(result["medical"]["preExistingConditions"], [display, "Free text"])
+                substance, reaction = allergy_displays[language]
+                self.assertEqual(result["medical"]["allergies"], [
+                    {"substance": substance, "reaction": reaction},
+                ])
+        self.assertEqual(bundle["entry"][0]["resource"]["code"]["text"], "Source asthma")
+
+    @patch("services.echosos_service.lookup_display")
+    def test_snomed_cache_is_separate_for_each_language(self, lookup):
+        from services.echosos_service import _snomed_display
+
+        _snomed_display.cache_clear()
+        self.addCleanup(_snomed_display.cache_clear)
+        lookup.side_effect = lambda coding, display_language, timeout: {
+            "status": "enriched", "display": display_language,
+        }
+        self.assertEqual(_snomed_display("195967001", "fr"), "fr")
+        self.assertEqual(_snomed_display("195967001", "it"), "it")
+        self.assertEqual(_snomed_display("195967001", "fr"), "fr")
+        self.assertEqual(lookup.call_count, 2)
+
+    @patch("services.echosos_service._snomed_display")
+    def test_qr_coded_selections_use_requested_language_and_preserve_free_text(self, lookup):
+        lookup.side_effect = lambda code, language: {
+            "195967001": "asma",
+            "91936005": "allergia alla penicillina",
+            "444827008": "eritema",
+        }.get(code)
+        data = {
+            "medical_history_selections": ["Asthma", "Nierenversagen/Dialyse"],
+            "allergy_selections": [{"allergen": "Penizillin", "reaction": "Hautrötung"}],
+            "medications": "Freitext",
+        }
+        result = to_poc_notfall_logobject(data, "it")
+        self.assertEqual(result["medical"]["preExistingConditions"], ["asma", "Nierenversagen/Dialyse"])
+        self.assertEqual(result["medical"]["allergies"], [
+            {"substance": "allergia alla penicillina", "reaction": "eritema"},
+        ])
+        self.assertEqual(result["medical"]["medications"], ["Freitext"])
+
     @patch("services.echosos_service.warn_if_external_patient_duplicate")
     @patch("services.echosos_service.requests.get")
     def test_patient_search_checks_external_server_with_same_name_and_birthdate(

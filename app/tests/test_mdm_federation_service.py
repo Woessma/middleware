@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from main import app
 from services.fhir_mdm_service import MDM_RECORD_STATUS_SYSTEM
 from services.mdm_federation_service import (
+    EPIC_CEID_SYSTEMS,
     MDM_SOURCE_TAG_SYSTEM,
     _find_source_patient,
     federated_patient_everything,
@@ -73,6 +74,7 @@ class FederatedSearchTests(unittest.TestCase):
             "identifier": [
                 {"system": "urn:oid:2.16.756.5.32", "value": "7560528012402"},
                 {"system": "urn:che:epr:ch-vacd:ehr-id", "value": "urn:uuid:x"},
+                {"system": EPIC_CEID_SYSTEMS[0], "value": "TEST-CEID"},
             ],
             "name": [{"family": "Joos", "given": ["Max"]}],
             "birthDate": "1975-11-15",
@@ -93,6 +95,7 @@ class FederatedSearchTests(unittest.TestCase):
         self.assertTrue(by_key["intern"]["known"])
         self.assertTrue(by_key["vacd"]["known"])
         self.assertFalse(by_key["epic"]["known"])  # nicht konfiguriert
+        self.assertEqual(by_key["epic"]["label"], "Epic_CEID")
 
     @patch("services.mdm_federation_service.find_clinical_by_identity", return_value=None)
     @patch("services.mdm_federation_service.find_linked_golden_id", return_value="g1")

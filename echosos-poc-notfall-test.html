@@ -26,7 +26,7 @@
       color: var(--ink);
       font: 16px/1.5 system-ui, sans-serif;
     }
-    main { max-width: 1100px; margin: auto; padding: 28px 20px; }
+    main { max-width: 1800px; margin: auto; padding: 28px 20px; }
     .eyebrow {
       font: 700 12px/1.5 ui-monospace, monospace;
       letter-spacing: .12em;
@@ -101,6 +101,11 @@
     .status { display: none; margin-top: 18px; padding: 12px 14px; border-left: 4px solid var(--teal); background: var(--soft); }
     .status.show { display: block; }
     .status.error { border-left-color: var(--danger); background: #fff0ee; color: var(--danger); }
+    .request-progress { margin-top: 14px; }
+    .progress { height: 0.8rem; overflow: hidden; margin-top: 0.5rem; border-radius: 0.4rem; background: #eceff4; }
+    .progress > div { width: 35%; height: 100%; background: var(--teal); animation: progress-indeterminate 1.4s ease-in-out infinite alternate; }
+    @keyframes progress-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(285%); } }
+    @media (prefers-reduced-motion: reduce) { .progress > div { width: 100%; animation: none; opacity: .45; } }
     pre {
       min-height: 280px;
       max-height: 72vh;
@@ -152,6 +157,13 @@
         <select id="inputMode">
           <option value="patient" selected>FHIR-Patient suchen und auswählen</option>
           <option value="echosos">EchoSOS-Link oder QR-Code verwenden</option>
+        </select>
+        <label for="outputLanguage">Sprache der medizinischen Bezeichnungen</label>
+        <select id="outputLanguage">
+          <option value="de" selected>Deutsch</option>
+          <option value="en">Englisch</option>
+          <option value="fr">Französisch</option>
+          <option value="it">Italienisch</option>
         </select>
 
         <section id="patientMode">
@@ -214,14 +226,21 @@
         </section>
 
         <div class="actions">
-          <button id="submit" type="button" disabled>POC-JSON erzeugen</button>
+          <button id="submit" type="button" hidden disabled>POC-JSON erzeugen</button>
           <button id="clear" class="secondary" type="button">Leeren</button>
         </div>
       </section>
 
       <section class="panel">
         <h2>Antwort: POC_Notfall_Logobject</h2>
-        <p class="muted">Unbekannte Angaben erscheinen als <code>null</code>; nicht verfügbare Listen bleiben leer.</p>
+        <p class="muted">Unbekannte Angaben erscheinen als <code>null</code>; nicht verfügbare Listen bleiben leer. Medizinische Bezeichnungen werden nach Möglichkeit in der gewählten Sprache angezeigt; Freitexte und nicht verfügbare Übersetzungen bleiben unverändert.</p>
+        <div id="request-progress" class="request-progress" hidden aria-live="polite">
+          <div class="progress" role="progressbar" aria-label="Abfrage läuft">
+            <div></div>
+          </div>
+          <p id="request-progress-label" class="muted"></p>
+        </div>
+        <p id="request-duration" class="muted" hidden aria-live="polite"></p>
         <pre id="result" aria-label="JSON-Antwort">Noch keine Antwort.</pre>
       </section>
     </div>
@@ -244,7 +263,10 @@
     const endpoint = '/echosos/poc-notfall-logobject';
     const patientSearchEndpoint = '/echosos/poc-notfall-patients';
     let selectedPatient = null;
-    let submitting = false;
+    let requestInProgress = false;
+    let progressStartedAt = null;
+    let progressMessage = '';
+    let progressTimer = null;
 
     function show(message, error = false) {
       $('status').textContent = message;
@@ -252,9 +274,65 @@
     }
 
     function updateSubmitState() {
-      $('submit').disabled = submitting || ($('inputMode').value === 'patient'
+      const patientMode = $('inputMode').value === 'patient';
+      $('submit').hidden = patientMode;
+      $('submit').disabled = requestInProgress || (patientMode
         ? !selectedPatient
         : !$('sourceUrl').value.trim() && !$('sourceFile').files.length);
+      $('searchPatients').disabled = requestInProgress;
+      $('inputMode').disabled = requestInProgress;
+      $('outputLanguage').disabled = requestInProgress;
+      $('clear').disabled = requestInProgress;
+    }
+
+    function renderProgress() {
+      if (progressStartedAt === null) return;
+      const elapsed = ((performance.now() - progressStartedAt) / 1000).toFixed(1);
+      $('request-progress-label').textContent = `${progressMessage} · ${elapsed} s`;
+    }
+
+    function startProgress(message) {
+      progressStartedAt = performance.now();
+      progressMessage = message;
+      $('request-progress').hidden = false;
+      $('request-duration').hidden = true;
+      renderProgress();
+      progressTimer = setInterval(renderProgress, 1000);
+    }
+
+    function setProgressMessage(message) {
+      progressMessage = message;
+      renderProgress();
+    }
+
+    function finishProgress(failed) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+      const elapsed = ((performance.now() - progressStartedAt) / 1000).toFixed(1);
+      $('request-progress').hidden = true;
+      $('request-duration').textContent =
+        `Abfrage ${failed ? 'fehlgeschlagen' : 'abgeschlossen'} nach ${elapsed} s.`;
+      $('request-duration').hidden = false;
+      progressStartedAt = null;
+    }
+
+    async function runWithProgress(message, action) {
+      if (requestInProgress) return;
+      requestInProgress = true;
+      updateSubmitState();
+      $('result').textContent = 'Noch keine Antwort.';
+      startProgress(message);
+      let failed = false;
+      try {
+        await action();
+      } catch (error) {
+        failed = true;
+        show(error.message, true);
+      } finally {
+        finishProgress(failed);
+        requestInProgress = false;
+        updateSubmitState();
+      }
     }
 
     function isEchoSosUrl(value) {
@@ -320,7 +398,13 @@
       target.hidden = false;
       updateSubmitState();
       $('result').textContent = 'Noch keine Antwort.';
-      show('Patient ausgewählt. Jetzt kann das POC-JSON erzeugt werden.');
+      show('Patient ausgewählt — POC-JSON wird automatisch abgerufen.');
+    }
+
+    async function selectPatientAndLoad(patient) {
+      if (requestInProgress) return;
+      selectPatient(patient);
+      await runWithProgress('FHIR-Akte und POC-JSON werden abgerufen…', readLogobject);
     }
 
     function renderPatients(patients, truncated) {
@@ -362,7 +446,7 @@
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = 'Diesen Patienten auswählen';
-          button.addEventListener('click', () => selectPatient(patient));
+          button.addEventListener('click', () => selectPatientAndLoad(patient));
           card.append(button);
         }
         target.append(card);
@@ -401,7 +485,7 @@
           if (patients.length === 1 && (patients[0].id || patients[0].goldenId)) {
             // Eindeutiger Treffer: direkt auswählen und POC-JSON erzeugen.
             selectPatient(patients[0]);
-            show('Eindeutiger Treffer — POC-JSON wird erzeugt…');
+            setProgressMessage('Eindeutiger Treffer — POC-JSON wird abgerufen…');
             await readLogobject();
             return;
           }
@@ -452,7 +536,7 @@
     async function requestLogobject(body, contentType, confirmation = {}) {
       const auth = window.keycloakAuthHeaders();
       if (!auth.Authorization) throw new Error('Bitte zuerst mit Keycloak anmelden.');
-      const response = await fetch(endpoint, {
+      const response = await fetch(endpoint + '?language=' + encodeURIComponent($('outputLanguage').value), {
         method: 'POST',
         headers: { ...auth, Accept: 'application/json', 'Content-Type': contentType, ...confirmation },
         body,
@@ -510,36 +594,19 @@
         + sourceNote);
     }
 
-    $('submit').addEventListener('click', async () => {
-      if (submitting) return;
-      submitting = true;
-      updateSubmitState();
-      $('result').textContent = 'Noch keine Antwort.';
-      try {
-        await readLogobject();
-      } catch (error) {
-        show(error.message, true);
-      } finally {
-        submitting = false;
-        updateSubmitState();
-      }
+    $('submit').addEventListener('click', () => {
+      runWithProgress('POC-JSON wird erzeugt…', readLogobject);
     });
 
-    $('searchPatients').addEventListener('click', async () => {
-      $('searchPatients').disabled = true;
-      $('searchResults').replaceChildren();
-      selectedPatient = null;
-      $('selectedPatient').replaceChildren();
-      $('selectedPatient').hidden = true;
-      updateSubmitState();
-      $('result').textContent = 'Noch keine Antwort.';
-      try {
+    $('searchPatients').addEventListener('click', () => {
+      runWithProgress('Suche im MPI läuft…', async () => {
+        $('searchResults').replaceChildren();
+        selectedPatient = null;
+        $('selectedPatient').replaceChildren();
+        $('selectedPatient').hidden = true;
+        updateSubmitState();
         await searchPatients();
-      } catch (error) {
-        show(error.message, true);
-      } finally {
-        $('searchPatients').disabled = false;
-      }
+      });
     });
 
     $('searchType').addEventListener('change', () => {
@@ -566,10 +633,22 @@
       $('result').textContent = 'Noch keine Antwort.';
       $('status').className = 'status';
       $('status').textContent = '';
+      $('request-progress').hidden = true;
+      $('request-duration').hidden = true;
       updateSubmitState();
     });
     $('sourceUrl').addEventListener('input', updateSubmitState);
     $('sourceFile').addEventListener('change', updateSubmitState);
+    $('outputLanguage').addEventListener('change', () => {
+      if ($('inputMode').value === 'patient' && selectedPatient) {
+        runWithProgress('POC-JSON wird in der gewählten Sprache abgerufen…', readLogobject);
+      } else if ($('result').textContent !== 'Noch keine Antwort.') {
+        $('result').textContent = 'Noch keine Antwort.';
+        $('request-duration').hidden = true;
+        show('Sprache geändert. Bitte das POC-JSON erneut erzeugen.');
+      }
+    });
+    $('inputMode').dispatchEvent(new Event('change'));
 
     $('clear').addEventListener('click', () => {
       ['identifierSystem', 'identifierSystemCustom', 'identifierValue', 'family', 'given', 'birthdate']

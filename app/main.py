@@ -1209,6 +1209,9 @@ async def echosos_preview(request: Request):
 @app.post("/echosos/poc-notfall-logobject")
 async def echosos_poc_notfall_logobject(request: Request):
     claims = await _authorize_echosos_read(request)
+    language = request.query_params.get("language", "de")
+    if language not in {"de", "en", "fr", "it"}:
+        raise HTTPException(status_code=400, detail="Unterstützte Sprachen: de, en, fr, it.")
     is_patient_selection = (
         request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
         == "application/json"
@@ -1249,7 +1252,7 @@ async def echosos_poc_notfall_logobject(request: Request):
                     data = parse_echosos_data(source_url)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
-                logobject = to_poc_notfall_logobject(data)
+                logobject = await run_in_threadpool(to_poc_notfall_logobject, data, language)
                 if not all(data.get(field) for field in ("given", "family", "birth_date")):
                     return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
                 return await _notfall_logobject_from_criteria(
@@ -1309,8 +1312,9 @@ async def echosos_poc_notfall_logobject(request: Request):
                 logger.warning("Federated chart for golden %s failed: %s", golden_id, type(exc).__name__)
                 raise HTTPException(status_code=502, detail="Föderierte Patientendaten konnten nicht geladen werden.") from exc
             try:
-                enriched = enrich_poc_notfall_logobject(
-                    to_poc_notfall_logobject({}), {}, payload["bundle"]
+                enriched = await run_in_threadpool(
+                    enrich_poc_notfall_logobject,
+                    to_poc_notfall_logobject({}), {}, payload["bundle"], language,
                 )
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 logger.warning("EchoSOS FHIR data could not be merged: %s", exc)
@@ -1326,7 +1330,7 @@ async def echosos_poc_notfall_logobject(request: Request):
         raw_bytes = await request.body()
         if not raw_bytes:
             hint = (
-                " Query-Parameter werden nicht ausgewertet — Suchkriterien als "
+                " Suchkriterien müssen als "
                 'JSON-Body senden, z. B. {"family": "...", "given": "...", '
                 '"birthdate": "YYYY-MM-DD"}.'
                 if request.query_params else ""
@@ -1346,7 +1350,7 @@ async def echosos_poc_notfall_logobject(request: Request):
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        logobject = to_poc_notfall_logobject(data)
+        logobject = await run_in_threadpool(to_poc_notfall_logobject, data, language)
         review_id = request.headers.get("x-echosos-review-id")
         candidate_id = request.headers.get("x-echosos-patient-id")
         verified = request.headers.get("x-echosos-identity-verified")
@@ -1408,7 +1412,7 @@ async def echosos_poc_notfall_logobject(request: Request):
             if clinical is None:
                 # Identität nur in externen Quellen bekannt: deren Daten
                 # ergänzen das QR-Logobject (QR-Felder behalten Vorrang).
-                return await _external_only_logobject(logobject, results[0]["goldenId"])
+                return await _external_only_logobject(logobject, results[0]["goldenId"], language)
             patient_id = clinical.get("id")
             if not isinstance(patient_id, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,64}", patient_id):
                 raise HTTPException(status_code=502, detail="FHIR-Patient ohne gültige ID gefunden")
@@ -1421,7 +1425,10 @@ async def _notfall_chart_response(logobject: dict, patient_id: str, request: Req
     bundle = await _load_echosos_mdm_chart(patient_id, request)
     federation_summary = await _extend_chart_with_federation(bundle)
     try:
-        enriched = enrich_poc_notfall_logobject(logobject, {}, bundle)
+        enriched = await run_in_threadpool(
+            enrich_poc_notfall_logobject, logobject, {}, bundle,
+            request.query_params.get("language", "de"),
+        )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.warning("EchoSOS FHIR data could not be merged: %s", exc)
         raise HTTPException(status_code=502, detail="FHIR-Patientendaten ungültig") from exc
@@ -1491,7 +1498,9 @@ async def _notfall_logobject_from_criteria(
             return JSONResponse(logobject, headers={"Cache-Control": "no-store"})
         raise HTTPException(status_code=404, detail="Kein Patient im MPI gefunden.")
     if clinical is None:
-        result = await _external_only_logobject(logobject, results[0]["goldenId"])
+        result = await _external_only_logobject(
+            logobject, results[0]["goldenId"], request.query_params.get("language", "de")
+        )
         if isinstance(result, dict):
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         return result
@@ -1804,7 +1813,7 @@ def _mdm_sources_header(summary: list[dict]) -> str:
     return ", ".join(parts)
 
 
-async def _external_only_logobject(logobject: dict, golden_id: str):
+async def _external_only_logobject(logobject: dict, golden_id: str, language: str = "de"):
     """QR-Logobject mit den externen MDM-Quellen anreichern (best effort).
 
     Für MPI-Identitäten ohne klinischen Record: klinische Daten kommen
@@ -1818,7 +1827,9 @@ async def _external_only_logobject(logobject: dict, golden_id: str):
         payload = await run_in_threadpool(
             federated_patient_everything, golden_id, external_keys,
         )
-        enriched = enrich_poc_notfall_logobject(logobject, {}, payload["bundle"])
+        enriched = await run_in_threadpool(
+            enrich_poc_notfall_logobject, logobject, {}, payload["bundle"], language,
+        )
         return JSONResponse(enriched, headers={
             "Cache-Control": "no-store",
             "X-MDM-Sources": _mdm_sources_header(payload["sources"]),

@@ -1,5 +1,7 @@
 """SNOMED terminology definitions."""
 
+SNOMED_SWISS_EDITION_VERSION = "http://snomed.info/sct/2011000195101"
+
 SNOMED = {
     "DRUG_ALLERGY": "416098002",
     "ACTIVE_STATUS": "55561003",

@@ -29,6 +29,12 @@ werden deshalb über die **Identifier-Schnittmenge mit dem MPI-Pool
 verifiziert**; Abruf von Immunization/AllergyIntolerance/Condition),
 `epic` (aktiv: `EPIC_FHIR_BASE_URL` + Backend-OAuth2, siehe unten).
 
+Die Suchübersicht beschriftet die Epic-Quelle mit `Epic_CEID`, wenn im
+MPI-Ergebnis ein Epic-CEID-Identifier vorhanden ist. Dies zeigt einen
+Identifier an und bestätigt weder eine aktuelle Identität im Quellsystem noch
+die Verfügbarkeit klinischer Daten. Erst der anschliessende Abruf prüft Epic
+und meldet dessen tatsächlichen Quellenstatus.
+
 ### Epic → CH-VACD → VACD-Server (Producer-Pfad) 2026-12-03
 
 Neu `POST /fhir/vacd/send`: konvertiert wie `/fhir/vacd/convert`

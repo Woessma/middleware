@@ -92,8 +92,9 @@ def validate_coding(
     return {"status": "validated", "result": response.json()}
 
 
-def _lookup_display(
+def lookup_display(
     coding: dict,
+    display_language: str | None = None,
     base_url: str = TERMINOLOGY_BASE_URL,
     timeout: int = TERMINOLOGY_TIMEOUT,
 ) -> dict:
@@ -106,12 +107,20 @@ def _lookup_display(
     if system not in VALIDATABLE_SYSTEMS:
         return {"status": "skipped", "reason": "system is not supported by tx.fhir.ch"}
 
+    parameters = [
+        {"name": "coding", "valueCoding": coding},
+    ]
+    if display_language:
+        parameters.append(
+            {"name": "displayLanguage", "valueCode": display_language}
+        )
+
     response = call_terminology_operation(
         "CodeSystem",
         "$lookup",
         {
             "resourceType": "Parameters",
-            "parameter": [{"name": "coding", "valueCoding": coding}],
+            "parameter": parameters,
         },
         base_url=base_url,
         timeout=timeout,
@@ -169,7 +178,7 @@ def enrich_bundle_terminology(
                             })
                     else:
                         try:
-                            result = _lookup_display(value, base_url=base_url, timeout=timeout)
+                            result = lookup_display(value, base_url=base_url, timeout=timeout)
                         except requests.RequestException as exc:
                             result = {"status": "unavailable", "reason": str(exc)}
 

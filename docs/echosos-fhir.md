@@ -1,6 +1,6 @@
 # EchoSOS zu FHIR
 
-Stand: 2026-11-20
+Stand: 2026-12-09
 
 Siehe [HAPI FHIR: Master Data Management](./hapi-mdm.md) für Regeln,
 Golden Records und das Verhalten bei Importkonflikten.
@@ -14,7 +14,8 @@ Der separate, schreibfreie POC besteht aus
 - FHIR-Patienten über `GET /echosos/poc-notfall-patients` suchen (Identifier
   oder Name/Geburtsdatum). Bestätigte `MATCH`-Quellen erscheinen in der
   Trefferliste nur einmal unter dem Golden Patient; unverknüpfte Treffer
-  bleiben getrennt. Nach expliziter Auswahl entsteht das Logobject aus der
+  bleiben getrennt. Ein eindeutiger Treffer wird automatisch gewählt; bei
+  mehreren Treffern entsteht das Logobject nach manueller Auswahl aus der
   gemeinsamen MDM-Akte.
 - EchoSOS-Link, QR-Bild oder PKPass uebermitteln; der Endpoint dekodiert die
   EchoSOS-Daten und ergaenzt bei eindeutiger Patientenuebereinstimmung
@@ -23,9 +24,24 @@ Der separate, schreibfreie POC besteht aus
   Identitätsprüfung und ist fünf Minuten gültig, einmalig und an Scan und
   Keycloak-Identität gebunden. Abbrechen lädt keine Akte. Ohne Treffer
   bleiben die EchoSOS-Daten unverändert.
+- Nach der Patientenauswahl wird das POC-JSON automatisch geladen; der
+  manuelle Erzeugen-Button bleibt nur für EchoSOS-Link-/Dateieingaben sichtbar.
+  MPI- und Aktenabrufe zeigen im Antwortbereich einen laufenden Indikator mit
+  verstrichener Zeit.
 
 Der Endpoint prüft dieselbe Keycloak-Berechtigung wie die EchoSOS-Aktenansicht.
 Das POC-JSON-Schema bleibt unverändert und enthält keine Impfungen.
+Die Ausgabesprache medizinischer Bezeichnungen ist auf der Testseite und
+über den Query-Parameter `language` (`de`, `en`, `fr`, `it`; Standard `de`)
+wählbar. Bei Patientenauswahl lädt ein Sprachwechsel das POC-JSON erneut;
+EchoSOS-Link-/Dateieingaben müssen erneut erzeugt werden. SNOMED-CT-
+Bezeichnungen aus der FHIR-Akte und eindeutig codierte EchoSOS-Auswahlen
+werden soweit verfügbar mit der Schweizer Edition in der gewählten Sprache
+aufgelöst. Uncodierte Freitexte und nicht verfügbare Übersetzungen bleiben
+unverändert; FHIR-Codings und das JSON-Schema bleiben unverändert. Bekannte
+textuelle Allergiebezeichnungen wie „Iodine“ und „Hives“ werden zusätzlich
+über eine kleine Anzeigeliste abgebildet; ungültige textuelle SNOMED-Codes
+werden nicht an den Terminologieserver gesendet.
 
 FHIR-Medikationen werden nur mit `MedicationStatement.status: active`
 uebernommen. Beide Wege erzeugen POC-JSON und schreiben weder nach HAPI noch
