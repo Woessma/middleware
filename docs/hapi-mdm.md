@@ -22,6 +22,12 @@ gesammelten Business-Identifier, keine fremden Resource-IDs.
   Searchset; Quellen sind partial-tolerant (Fehler einer Quelle bricht
   nichts ab). Beide Endpunkte Keycloak-geschützt (wie MDM-Review).
 
+Die föderierte Patientensuche bietet für medizinische SNOMED-Bezeichnungen
+Deutsch, Englisch, Französisch und Italienisch. Die Oberfläche fragt dafür
+Codes über den konfigurierten Terminologieserver ab; Freitexte und nicht
+verfügbare Übersetzungen bleiben unverändert. Das aggregierte FHIR-Bundle
+bleibt im Original, und der Sprachwechsel schreibt keine Ressourcen.
+
 Quellen-Registry: `intern` (FHIR_BASE, `$everything`), `vacd`
 (`VACD_SEND_BASE_URL` bzw. `MDM_SOURCE_VACD_BASE`; der offene
 `/api/fhir`-Alias kann für Patient nur die name-Suche, Kandidaten

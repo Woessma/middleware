@@ -171,6 +171,18 @@
 
   <section class="card" aria-labelledby="fetch-heading" id="fetch-section" hidden>
     <h2 id="fetch-heading">2. Abruf über die Quellen</h2>
+    <label for="outputLanguage">Sprache der medizinischen Bezeichnungen
+      <select id="outputLanguage">
+        <option value="de" selected>Deutsch</option>
+        <option value="en">Englisch</option>
+        <option value="fr">Französisch</option>
+        <option value="it">Italienisch</option>
+      </select>
+    </label>
+    <p class="muted">SNOMED-Bezeichnungen werden nach Möglichkeit übersetzt.
+      Freitext und nicht verfügbare Übersetzungen bleiben unverändert;
+      das aggregierte FHIR-Bundle bleibt im Original.</p>
+    <p id="translation-status" class="status" role="status"></p>
     <p id="fetch-title" class="muted"></p>
     <p id="fetch-status" class="status" role="status"></p>
     <div id="fetch-progress" hidden>
@@ -198,6 +210,13 @@
     const searchStatus = document.getElementById("search-status");
     const fetchSection = document.getElementById("fetch-section");
     const fetchStatus = document.getElementById("fetch-status");
+    const outputLanguage = document.getElementById("outputLanguage");
+    const translationStatus = document.getElementById("translation-status");
+    const translationCache = new Map();
+    let codesToTranslate = null;
+    let currentClinicalView = null;
+    let translationGeneration = 0;
+    let chartGeneration = 0;
 
     function setStatus(element, message, error = false) {
       element.textContent = message;
@@ -221,8 +240,85 @@
     function codingDisplay(value) {
       if (!value || typeof value !== "object") return "";
       const coding = Array.isArray(value.coding) ? value.coding : [];
+      for (const item of coding) {
+        if (item?.system !== "http://snomed.info/sct"
+            || typeof item.code !== "string" || !/^[0-9]+$/.test(item.code)) continue;
+        const key = `${outputLanguage.value}:${item.code}`;
+        if (translationCache.has(key)) return translationCache.get(key);
+        if (codesToTranslate) codesToTranslate.add(item.code);
+      }
       return value.text || coding.map(c => c.display || c.code || "")
         .filter(Boolean).join(", ");
+    }
+
+    async function lookupSnomedDisplay(code, language) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch("/terminology/CodeSystem/$lookup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/fhir+json" },
+          body: JSON.stringify({
+            resourceType: "Parameters",
+            parameter: [
+              { name: "coding", valueCoding: {
+                system: "http://snomed.info/sct",
+                version: "http://snomed.info/sct/2011000195101",
+                code,
+              } },
+              { name: "displayLanguage", valueCode: language },
+            ],
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = await response.json();
+        if (!Array.isArray(payload.parameter)) throw new Error("Ungültige Terminologie-Antwort");
+        return payload.parameter.find(p => p.name === "display" && p.valueString)?.valueString
+          || payload.parameter.find(p => p.name === "name" && p.valueString)?.valueString
+          || null;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function renderClinicalInLanguage(result, payload) {
+      const generation = ++translationGeneration;
+      const language = outputLanguage.value;
+      const pending = new Set();
+      codesToTranslate = pending;
+      try {
+        renderClinicalView(result, payload);
+      } finally {
+        codesToTranslate = null;
+      }
+      if (!pending.size) {
+        setStatus(translationStatus, "");
+        return;
+      }
+      setStatus(translationStatus, "Medizinische Bezeichnungen werden übersetzt…");
+      const codes = [...pending];
+      let next = 0;
+      let unavailable = 0;
+      const worker = async () => {
+        while (generation === translationGeneration && next < codes.length) {
+          const code = codes[next++];
+          try {
+            const display = await lookupSnomedDisplay(code, language);
+            if (display) translationCache.set(`${language}:${code}`, display);
+            else unavailable += 1;
+          } catch (error) {
+            unavailable += 1;
+            console.warn("SNOMED-Übersetzung nicht verfügbar:", error.message);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, codes.length) }, worker));
+      if (generation !== translationGeneration) return;
+      renderClinicalView(result, payload);
+      setStatus(translationStatus, unavailable
+        ? `${unavailable} Bezeichnung(en) konnten nicht übersetzt werden; Originale bleiben erhalten.`
+        : "Medizinische Bezeichnungen übersetzt.", unavailable > 0);
     }
 
     function observationValue(resource) {
@@ -600,6 +696,10 @@
     document.getElementById("search").addEventListener("click", async () => {
       resultsElement.innerHTML = "";
       fetchSection.hidden = true;
+      chartGeneration += 1;
+      translationGeneration += 1;
+      currentClinicalView = null;
+      setStatus(translationStatus, "");
       try {
         const params = searchParameters();
         setStatus(searchStatus, "Suche im MPI…");
@@ -611,6 +711,10 @@
     });
 
     async function fetchEverything(result, sources) {
+      const chartRequest = ++chartGeneration;
+      translationGeneration += 1;
+      currentClinicalView = null;
+      setStatus(translationStatus, "");
       fetchSection.hidden = false;
       document.getElementById("fetch-title").textContent =
         `${result.name} (Golden ${result.goldenId}) · Quellen: ${sources.join(", ") || "alle"}`;
@@ -635,6 +739,7 @@
       const pending = new Set(keys);
       let done = 0;
       const updateProgress = () => {
+        if (chartRequest !== chartGeneration) return;
         const percent = keys.length ? Math.round((done / keys.length) * 100) : 100;
         progressBar.style.width = `${percent}%`;
         progressLabel.textContent = done < keys.length
@@ -661,6 +766,7 @@
             updateProgress();
           }
         }));
+        if (chartRequest !== chartGeneration) return;
 
         const payload = {
           sources: parts.flatMap(part => part.sources || []),
@@ -677,8 +783,6 @@
           `<span class="chip" data-known="${s.status === "ok"}">${esc(s.label)}: ${esc(s.status)}${s.resourceCount != null ? ` (${s.resourceCount})` : ""}</span>`
         ).join(" ");
         document.getElementById("fetch-summary").innerHTML = `<p class="chips">${summary}</p>`;
-
-        renderClinicalView(result, payload);
 
         const counts = new Map();
         for (const entry of payload.bundle.entry || []) {
@@ -697,11 +801,26 @@
         document.getElementById("fetch-json").textContent =
           JSON.stringify(payload.bundle, null, 2);
         setStatus(fetchStatus, `${payload.bundle.total} Ressourcen aggregiert.`);
+        currentClinicalView = { result, payload };
+        await renderClinicalInLanguage(result, payload);
       } catch (error) {
+        if (chartRequest !== chartGeneration) return;
         progressWrap.hidden = true;
         setStatus(fetchStatus, error.message, true);
       }
     }
+
+    outputLanguage.addEventListener("change", () => {
+      if (currentClinicalView) {
+        const request = renderClinicalInLanguage(currentClinicalView.result, currentClinicalView.payload);
+        const generation = translationGeneration;
+        request.catch(error => {
+          if (generation !== translationGeneration) return;
+          console.error("Anzeige der Übersetzung fehlgeschlagen:", error);
+          setStatus(translationStatus, "Die Übersetzung konnte nicht angezeigt werden.", true);
+        });
+      }
+    });
   </script>
 </body>
 </html>
