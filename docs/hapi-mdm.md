@@ -36,6 +36,9 @@ verfügbare Übersetzungen bleiben unverändert; die Verfügbarkeit hängt vom
 Terminologieserver und der Sprache ab. Messwerte und Einheiten werden nicht
 übersetzt. Abgeleitete CVX-Zuordnungen werden als allgemeine Zuordnung
 gekennzeichnet; Impfungen aus unterschiedlichen Quellen bleiben getrennt.
+Bei Medikationen hat `medicationCodeableConcept.text` Vorrang vor einer
+Codeübersetzung. Fehlt der Text, zeigt die Oberfläche die Codierung oder
+die Medikamentenreferenz an.
 Bekannte Allergie-Reaktionstexte werden wie in EchoSOS übersetzt;
 andere Freitexte bleiben erhalten.
 Das aggregierte FHIR-Bundle bleibt im Original, und der Sprachwechsel schreibt
