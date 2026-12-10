@@ -257,6 +257,15 @@
         .filter(Boolean).join(", ");
     }
 
+    function medicationDisplay(resource) {
+      const concept = resource.medicationCodeableConcept;
+      const text = typeof concept?.text === "string" ? concept.text : "";
+      return (text.trim() ? text : codingDisplay(concept && { ...concept, text: "" }))
+        || (resource.medicationReference && (resource.medicationReference.display
+          || resource.medicationReference.reference))
+        || "";
+    }
+
     async function lookupMedicalDisplay(coding, language) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
@@ -404,10 +413,7 @@
           return codingDisplay(resource.vaccineCode) || resource.id || "";
         case "MedicationStatement":
         case "MedicationRequest":
-          return codingDisplay(resource.medicationCodeableConcept)
-            || (resource.medicationReference && (resource.medicationReference.display
-              || resource.medicationReference.reference))
-            || resource.id || "";
+          return medicationDisplay(resource) || resource.id || "";
         case "Encounter":
           return codingDisplay(resource.type && resource.type[0])
             || resource.status || resource.id || "";
@@ -553,9 +559,7 @@
       renderSummaryTable(target, "Medikationen",
         ["Medikation", "Dosierung", "Autor", "Status", "Quelle"],
         mergeRows([...byType("MedicationStatement"), ...byType("MedicationRequest")].map(r => {
-          const medication = codingDisplay(r.medicationCodeableConcept)
-            || (r.medicationReference && (r.medicationReference.display
-              || r.medicationReference.reference));
+          const medication = medicationDisplay(r);
           const dosage = (r.dosage || r.dosageInstruction || [])
             .map(d => d.text).filter(Boolean).join("; ");
           return {

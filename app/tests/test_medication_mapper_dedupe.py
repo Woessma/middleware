@@ -96,6 +96,10 @@ class MedicationMapperDedupeTests(unittest.TestCase):
         medication = resources[0]
         dosage = medication["dosage"][0]
 
+        self.assertEqual(
+            medication["medicationCodeableConcept"]["text"],
+            "Ramipril (TRIATEC) 1.25 mg Tablette",
+        )
         self.assertEqual(dosage["text"], "Einnahme: 1 Tablette (1.25 mg) 1 mal täglich morgens [1-0-0-0]")
         self.assertEqual(dosage["doseAndRate"][0]["doseQuantity"], {
             "value": 1.25, "unit": "mg",

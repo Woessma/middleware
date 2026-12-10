@@ -138,6 +138,10 @@ BridgeLink-MPI-Proxy ist diese Operation gesperrt; direkt geht sie nur
 
 Testseite dazu: `https://middleware.local.omnilink.ch/mdm-patient-search.html`
 (Keycloak-Login, Suche, Quellenauswahl, aggregiertes Bundle).
+Bei Medikamenten zeigt sie bevorzugt `medicationCodeableConcept.text`, damit
+ein allgemeiner übersetzter Code den konkreten Produktnamen nicht ersetzt.
+Ohne Text wird wie bisher die Codierung beziehungsweise Referenz angezeigt.
+Die gespeicherten FHIR-Daten und Codierungen werden nicht verändert.
 
 Beide Endpunkte laufen über die Middleware (Keycloak-Bearer wie oben):
 
